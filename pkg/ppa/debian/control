@@ -1,0 +1,39 @@
+Source: zeal
+Maintainer: Zeal Release <release@zealdocs.org>
+Section: doc
+Priority: optional
+Build-Depends: debhelper-compat (= 13),
+               appstream,
+               cmake (>= 3.25.1),
+               extra-cmake-modules,
+               libarchive-dev,
+               libgl-dev,
+               libqt6opengl6-dev,
+               libqt6svg6-dev,
+               libsqlite3-dev,
+               libvulkan-dev,
+               libxcb-keysyms1-dev,
+               libxkbcommon-dev,
+               qt6-webengine-dev,
+               zlib1g-dev,
+Standards-Version: 4.7.0
+Vcs-Git: https://github.com/zealdocs/zeal.git
+Vcs-Browser: https://github.com/zealdocs/zeal
+Homepage: https://zealdocs.org
+
+Package: zeal
+Architecture: any
+Depends: ${misc:Depends},
+         ${shlibs:Depends}
+Description: Offline documentation browser
+ Zeal is an offline documentation browser that keeps the references you rely
+ on right on your computer, ready the moment you need them — on a plane, off
+ the grid, or just on flaky Wi-Fi. Instant search takes you straight to the
+ right page before a browser tab would even finish loading.
+ .
+ Build your personal library from over 900 docsets in the same format Dash
+ uses, covering programming languages, frameworks, and tools. Open results in
+ tabs and summon Zeal from anywhere with a global shortcut.
+ .
+  * Search all docsets at once, or limit the search with a docset prefix.
+  * Plugins for VS Code, IntelliJ IDEA, Sublime Text, Vim, Emacs, and Kate.

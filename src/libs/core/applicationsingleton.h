@@ -9,18 +9,23 @@
 class QLocalServer;
 class QSharedMemory;
 
-namespace Zeal {
-namespace Core {
+namespace Zeal::Core {
 
 class ApplicationSingleton final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(ApplicationSingleton)
+    Q_DISABLE_COPY_MOVE(ApplicationSingleton)
 public:
-    explicit ApplicationSingleton(QObject *parent = nullptr);
+    enum class State {
+        Primary,
+        Secondary,
+        Failed,
+    };
 
-    bool isPrimary() const;
-    bool isSecondary() const;
+    explicit ApplicationSingleton(QObject *parent = nullptr);
+    ~ApplicationSingleton() override = default;
+
+    State state() const;
     qint64 primaryPid() const;
 
     bool sendMessage(QByteArray &data, int timeout = 500);
@@ -36,14 +41,13 @@ private:
 
     QString m_id;
 
-    bool m_isPrimary = false;
+    State m_state = State::Failed;
     qint64 m_primaryPid = 0;
 
     QSharedMemory *m_sharedMemory = nullptr;
     QLocalServer *m_localServer = nullptr;
 };
 
-} // namespace Core
-} // namespace Zeal
+} // namespace Zeal::Core
 
 #endif // ZEAL_CORE_APPLICATIONSINGLETON_H

@@ -5,16 +5,22 @@
 #ifndef ZEAL_REGISTRY_DOCSETREGISTRY_H
 #define ZEAL_REGISTRY_DOCSETREGISTRY_H
 
-#include "cancellationtoken.h"
 #include "searchresult.h"
 
 #include <QMap>
 #include <QObject>
 
+#include <atomic>
+
 class QAbstractItemModel;
 class QThread;
 
 namespace Zeal {
+
+namespace Core {
+class HttpServer;
+} // namespace Core
+
 namespace Registry {
 
 class Docset;
@@ -22,9 +28,9 @@ class Docset;
 class DocsetRegistry final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(DocsetRegistry)
+    Q_DISABLE_COPY_MOVE(DocsetRegistry)
 public:
-    explicit DocsetRegistry(QObject *parent = nullptr);
+    explicit DocsetRegistry(Core::HttpServer *httpServer, QObject *parent = nullptr);
     ~DocsetRegistry() override;
 
     QAbstractItemModel *model() const;
@@ -36,6 +42,7 @@ public:
     void setFuzzySearchEnabled(bool enabled);
 
     int count() const;
+    bool isLoading() const;
     bool contains(const QString &name) const;
     QStringList names() const;
 
@@ -52,18 +59,22 @@ public:
     const QList<SearchResult> &queryResults();
 
 signals:
+    void docsetLoadingStarted();
+    void docsetLoadingFinished();
     void docsetLoaded(const QString &name);
     void docsetAboutToBeUnloaded(const QString &name);
     void docsetUnloaded(const QString &name);
-    void searchCompleted(const QList<SearchResult> &results);
-
-private slots:
-    void _runQuery(const QString &query);
+    void searchCompleted(const QList<Zeal::Registry::SearchResult> &results);
 
 private:
     void addDocsetsFromFolder(const QString &path);
+    static QStringList collectDocsetPaths(const QString &path);
+    void registerDocset(Docset *docset);
+    void runQuery(const QString &query);
 
     QAbstractItemModel *m_model = nullptr;
+
+    Core::HttpServer *m_httpServer = nullptr;
 
     QString m_storagePath;
     bool m_isFuzzySearchEnabled = false;
@@ -71,7 +82,8 @@ private:
     QThread *m_thread = nullptr;
     QMap<QString, Docset *> m_docsets;
 
-    CancellationToken m_cancellationToken;
+    std::atomic_bool m_isLoadingDocsets{false};
+    std::atomic_bool m_cancelSearch{false};
 };
 
 } // namespace Registry

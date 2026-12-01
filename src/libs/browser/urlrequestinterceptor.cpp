@@ -8,9 +8,11 @@
 
 #include <QLoggingCategory>
 
-using namespace Zeal::Browser;
+namespace Zeal::Browser {
 
-static Q_LOGGING_CATEGORY(log, "zeal.browser.urlrequestinterceptor")
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.browser.urlrequestinterceptor")
+} // namespace
 
 UrlRequestInterceptor::UrlRequestInterceptor(QObject *parent)
     : QWebEngineUrlRequestInterceptor(parent)
@@ -21,13 +23,6 @@ void UrlRequestInterceptor::interceptRequest(QWebEngineUrlRequestInfo &info)
 {
     const QUrl requestUrl = info.requestUrl();
     const QUrl firstPartyUrl = info.firstPartyUrl();
-
-#if QT_VERSION < QT_VERSION_CHECK(5, 12, 0)
-    // Workaround for https://github.com/zealdocs/zeal/issues/1376. Fixed in Qt 5.12.0.
-    if (!firstPartyUrl.isValid() && requestUrl.scheme() == QLatin1String("blob")) {
-        return;
-    }
-#endif
 
     // Block invalid requests.
     if (!requestUrl.isValid() || !firstPartyUrl.isValid()) {
@@ -40,8 +35,8 @@ void UrlRequestInterceptor::interceptRequest(QWebEngineUrlRequestInfo &info)
         return;
     }
 
-    bool isFirstPartyUrlLocal = Core::NetworkAccessManager::isLocalUrl(firstPartyUrl);
-    bool isRequestUrlLocal = Core::NetworkAccessManager::isLocalUrl(requestUrl);
+    const bool isFirstPartyUrlLocal = Core::NetworkAccessManager::isLocalUrl(firstPartyUrl);
+    const bool isRequestUrlLocal = Core::NetworkAccessManager::isLocalUrl(requestUrl);
 
     // Allow local resources on local pages and external resources on external pages.
     if (isFirstPartyUrlLocal == isRequestUrlLocal) {
@@ -53,10 +48,14 @@ void UrlRequestInterceptor::interceptRequest(QWebEngineUrlRequestInfo &info)
 
 void UrlRequestInterceptor::blockRequest(QWebEngineUrlRequestInfo &info)
 {
-    qCDebug(log, "Blocked request: %s '%s' (resource_type=%d, navigation_type=%d).",
-            info.requestMethod().data(),
+    qCDebug(log,
+            "Blocked request: %s '%s' (resource_type=%d, navigation_type=%d).",
+            info.requestMethod().constData(),
             qPrintable(info.requestUrl().toString()),
-            info.resourceType(), info.navigationType());
+            info.resourceType(),
+            info.navigationType());
 
     info.block(true);
 }
+
+} // namespace Zeal::Browser

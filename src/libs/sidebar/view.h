@@ -6,18 +6,17 @@
 
 #include <QWidget>
 
-namespace Zeal {
-namespace Sidebar {
+namespace Zeal::Sidebar {
 
 class View : public QWidget
 {
     Q_OBJECT
-    Q_DISABLE_COPY(View)
+    Q_DISABLE_COPY_MOVE(View)
 public:
     explicit View(QWidget *parent = nullptr);
+    ~View() override = default;
 };
 
-} // namespace Sidebar
-} // namespace Zeal
+} // namespace Zeal::Sidebar
 
 #endif // ZEAL_SIDEBAR_VIEW_H

@@ -9,15 +9,15 @@
 
 #include <QAbstractListModel>
 
-namespace Zeal {
-namespace Registry {
+namespace Zeal::Registry {
 
 class SearchModel final : public QAbstractListModel
 {
     Q_OBJECT
-    Q_DISABLE_COPY(SearchModel)
+    Q_DISABLE_COPY_MOVE(SearchModel)
 public:
     explicit SearchModel(QObject *parent = nullptr);
+    ~SearchModel() override = default;
     SearchModel *clone(QObject *parent = nullptr);
 
     bool isEmpty() const;
@@ -27,8 +27,6 @@ public:
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     bool removeRows(int row, int count, const QModelIndex &parent = QModelIndex()) override;
     void removeSearchResultWithName(const QString &name);
-
-public slots:
     void setResults(const QList<SearchResult> &results = QList<SearchResult>());
 
 signals:
@@ -38,7 +36,6 @@ private:
     QList<SearchResult> m_dataList;
 };
 
-} // namespace Registry
-} // namespace Zeal
+} // namespace Zeal::Registry
 
 #endif // ZEAL_REGISTRY_SEARCHMODEL_H

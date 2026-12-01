@@ -8,15 +8,16 @@
 #include <QKeySequence>
 #include <QObject>
 
+#include <memory>
+
 class QSettings;
 
-namespace Zeal {
-namespace Core {
+namespace Zeal::Core {
 
 class Settings final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(Settings)
+    Q_DISABLE_COPY_MOVE(Settings)
 public:
     /* This public members are here just for simplification and should go away
      * once a more advanced settings management come in place.
@@ -25,6 +26,8 @@ public:
     // Startup
     bool startMinimized;
     bool checkForUpdate;
+    bool hideMenuBar;
+    bool hideSidebar;
     // TODO: bool restoreLastState;
 
     // System Tray
@@ -32,12 +35,22 @@ public:
     bool minimizeToSystray;
     bool hideOnClose;
 
+    enum class TrayIconStyle : unsigned int {
+        Automatic = 0,
+        Colorful,
+        MonochromeLight,
+        MonochromeDark
+    };
+    Q_ENUM(TrayIconStyle)
+    TrayIconStyle trayIconStyle = TrayIconStyle::Automatic;
+
     // Global Shortcuts
     QKeySequence showShortcut;
     // TODO: QKeySequence searchSelectedTextShortcut;
 
     // Tabs Behavior
     bool openNewTabAfterActive;
+    bool showTabCloseButton;
 
     // Search
     bool isFuzzySearchEnabled;
@@ -51,6 +64,8 @@ public:
     int defaultFontSize;
     int defaultFixedFontSize;
     int minimumFontSize;
+
+    int defaultZoomPercentage;
 
     enum class ExternalLinkPolicy : unsigned int {
         Ask = 0,
@@ -72,8 +87,17 @@ public:
     QString customCssFile;
     bool isSmoothScrollingEnabled;
 
+    // OpenGL differs from Automatic only where Qt defaults to D3D11 (Windows) or Metal (macOS).
+    enum class RenderingBackend : unsigned int {
+        Automatic = 0,
+        OpenGL,
+        Software
+    };
+    Q_ENUM(RenderingBackend)
+    RenderingBackend renderingBackend = RenderingBackend::Automatic;
+
     // Network
-    enum ProxyType : unsigned int {
+    enum class ProxyType : unsigned int {
         None = 0,
         System = 1,
         Http = 3,
@@ -99,19 +123,15 @@ public:
     // Other
     QString docsetPath;
 
-    // State
-    QByteArray windowGeometry;
-    QByteArray verticalSplitterGeometry;
-    QByteArray tocSplitterState;
-
     explicit Settings(QObject *parent = nullptr);
     ~Settings() override;
 
     // Helper functions.
     bool isDarkModeEnabled() const;
+    bool isTrayActive() const;
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    typedef Qt::ColorScheme ColorScheme;
+    using ColorScheme = Qt::ColorScheme;
 #else
     enum class ColorScheme {
         Unknown,
@@ -122,21 +142,29 @@ public:
 
     static ColorScheme colorScheme();
 
-public slots:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    void applyColorScheme() const;
+#endif
+
     void load();
     void save();
+
+    // Must run before QApplication is constructed, which is when Qt WebEngine inspects the
+    // requested graphics API. The overload applies the given backend regardless of environment.
+    static void applyRenderingBackend();
+    static void applyRenderingBackend(RenderingBackend backend);
 
 signals:
     void updated();
 
 private:
-    void migrate(QSettings *settings) const;
+    static void migrate(QSettings *settings);
 
-    static QSettings *qsettings(QObject *parent = nullptr);
+    static std::unique_ptr<QSettings> qsettings();
+    static RenderingBackend readRenderingBackend(QSettings *settings);
 };
 
-} // namespace Core
-} // namespace Zeal
+} // namespace Zeal::Core
 
 QDataStream &operator<<(QDataStream &out, Zeal::Core::Settings::ContentAppearance policy);
 QDataStream &operator>>(QDataStream &in, Zeal::Core::Settings::ContentAppearance &policy);
@@ -144,7 +172,15 @@ QDataStream &operator>>(QDataStream &in, Zeal::Core::Settings::ContentAppearance
 QDataStream &operator<<(QDataStream &out, Zeal::Core::Settings::ExternalLinkPolicy policy);
 QDataStream &operator>>(QDataStream &in, Zeal::Core::Settings::ExternalLinkPolicy &policy);
 
+QDataStream &operator<<(QDataStream &out, Zeal::Core::Settings::RenderingBackend backend);
+QDataStream &operator>>(QDataStream &in, Zeal::Core::Settings::RenderingBackend &backend);
+
+QDataStream &operator<<(QDataStream &out, Zeal::Core::Settings::TrayIconStyle style);
+QDataStream &operator>>(QDataStream &in, Zeal::Core::Settings::TrayIconStyle &style);
+
 Q_DECLARE_METATYPE(Zeal::Core::Settings::ContentAppearance)
 Q_DECLARE_METATYPE(Zeal::Core::Settings::ExternalLinkPolicy)
+Q_DECLARE_METATYPE(Zeal::Core::Settings::RenderingBackend)
+Q_DECLARE_METATYPE(Zeal::Core::Settings::TrayIconStyle)
 
 #endif // ZEAL_CORE_SETTINGS_H

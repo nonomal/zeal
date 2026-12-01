@@ -6,17 +6,17 @@
 
 #include <QObject>
 
-namespace Zeal {
-namespace Sidebar {
+namespace Zeal::Sidebar {
 
 class View;
 
 class ViewProvider : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(ViewProvider)
+    Q_DISABLE_COPY_MOVE(ViewProvider)
 public:
     explicit ViewProvider(QObject *parent = nullptr);
+    ~ViewProvider() override = default;
 
     virtual View *view(const QString &id = QString()) const = 0;
 
@@ -24,7 +24,6 @@ signals:
     void viewChanged();
 };
 
-} // namespace Sidebar
-} // namespace Zeal
+} // namespace Zeal::Sidebar
 
 #endif // ZEAL_SIDEBAR_VIEWPROVIDER_H

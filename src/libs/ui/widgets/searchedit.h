@@ -11,8 +11,7 @@ class QCompleter;
 class QEvent;
 class QLabel;
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 class SearchEdit : public QLineEdit
 {
@@ -24,22 +23,21 @@ public:
     void selectQuery();
     void setCompletions(const QStringList &completions);
 
-protected:
     bool event(QEvent *event) override;
+
+protected:
     void focusInEvent(QFocusEvent *event) override;
 
-private slots:
+private:
     void showCompletions(const QString &text);
 
-private:
-    QString currentCompletion(const QString &text) const;
+    QString currentCompletion() const;
     int queryStart() const;
 
     QCompleter *m_prefixCompleter = nullptr;
     QLabel *m_completionLabel = nullptr;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_SEARCHEDIT_H

@@ -5,25 +5,26 @@
 
 #include "application.h"
 
-#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QLoggingCategory>
 
-#include <future>
+#include <thread>
 
-using namespace Zeal::Core;
+namespace Zeal::Core {
 
-static Q_LOGGING_CATEGORY(log, "zeal.core.filemanager")
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.core.filemanager")
+} // namespace
 
 FileManager::FileManager(QObject *parent)
     : QObject(parent)
 {
     // Ensure that cache location exists.
-    // TODO: Check for errors.
-    QDir().mkpath(Application::cacheLocation());
+    if (!QDir().mkpath(Application::cacheLocation())) {
+        qCWarning(log, "Failed to create cache directory '%s'.", qPrintable(Application::cacheLocation()));
+    }
 }
 
 bool FileManager::removeRecursively(const QString &path)
@@ -36,7 +37,7 @@ bool FileManager::removeRecursively(const QString &path)
     }
 
     const QString deletePath = QStringLiteral("%1.%2.deleteme")
-            .arg(path, QString::number(QDateTime::currentMSecsSinceEpoch()));
+                                   .arg(path, QString::number(QDateTime::currentMSecsSinceEpoch()));
 
     if (!QDir().rename(path, deletePath)) {
         qCWarning(log, "Failed to rename '%s' to '%s'.", qPrintable(path), qPrintable(deletePath));
@@ -45,17 +46,53 @@ bool FileManager::removeRecursively(const QString &path)
 
     qCDebug(log, "Renamed '%s' to '%s'.", qPrintable(path), qPrintable(deletePath));
 
-    std::future<bool> f = std::async(std::launch::async, [deletePath](){
-        return QDir(deletePath).removeRecursively();
-    });
+    std::thread([deletePath]() {
+        if (!QDir(deletePath).removeRecursively()) {
+            qCWarning(log, "Failed to remove '%s'.", qPrintable(deletePath));
+            return;
+        }
 
-    f.wait();
-
-    if (!f.get()) {
-        qCWarning(log, "Failed to remove '%s'.", qPrintable(deletePath));
-    } else {
         qCDebug(log, "Removed '%s'.", qPrintable(deletePath));
-    }
+    }).detach();
 
     return true;
 }
+
+void FileManager::removePendingDeletions(const QString &path)
+{
+    if (path.isEmpty()) {
+        qCWarning(log, "Cannot remove pending deletions without a storage path.");
+        return;
+    }
+
+    std::thread([path]() {
+        const QDir dir(path);
+        QString storagePrefix = dir.canonicalPath();
+        if (storagePrefix.isEmpty()) {
+            qCWarning(log, "Cannot resolve the storage path '%s'.", qPrintable(path));
+            return;
+        }
+
+        if (!storagePrefix.endsWith(QLatin1Char('/'))) {
+            storagePrefix += QLatin1Char('/');
+        }
+
+        const QStringList names = dir.entryList({QStringLiteral("*.deleteme")}, QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &name : names) {
+            const QString deletePath = dir.filePath(name);
+            if (!QFileInfo(deletePath).canonicalFilePath().startsWith(storagePrefix)) {
+                qCWarning(log, "Refusing to remove '%s' outside the storage directory.", qPrintable(deletePath));
+                continue;
+            }
+
+            if (!QDir(deletePath).removeRecursively()) {
+                qCWarning(log, "Failed to remove '%s'.", qPrintable(deletePath));
+                continue;
+            }
+
+            qCDebug(log, "Removed '%s'.", qPrintable(deletePath));
+        }
+    }).detach();
+}
+
+} // namespace Zeal::Core

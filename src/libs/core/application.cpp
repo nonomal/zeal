@@ -7,11 +7,10 @@
 #include "filemanager.h"
 #include "httpserver.h"
 #include "networkaccessmanager.h"
+#include "session.h"
 #include "settings.h"
 
 #include <registry/docsetregistry.h>
-#include <registry/searchquery.h>
-#include <ui/mainwindow.h>
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -25,16 +24,17 @@
 #include <QSysInfo>
 #include <QThread>
 
-using namespace Zeal;
-using namespace Zeal::Core;
+namespace Zeal::Core {
 
 namespace {
-constexpr char ReleasesApiUrl[] = "https://api.zealdocs.org/v1/releases";
+using Qt::Literals::StringLiterals::operator""_L1;
+
+constexpr auto ReleasesApiUrl = "https://api.zealdocs.org/v1/releases"_L1;
 } // namespace
 
 Application *Application::m_instance = nullptr;
 
-Application::Application(QObject *parent)
+Application::Application(quint16 httpServerPort, QObject *parent)
     : QObject(parent)
 {
     // Ensure only one instance of Application
@@ -42,13 +42,20 @@ Application::Application(QObject *parent)
     m_instance = this;
 
     m_settings = new Settings(this);
+    m_session = new Session();
+    m_session->load();
+
     m_networkManager = new NetworkAccessManager(this);
 
     m_fileManager = new FileManager(this);
-    m_httpServer = new HttpServer(this);
+    FileManager::removePendingDeletions(m_settings->docsetPath);
+    m_httpServer = new HttpServer(httpServerPort, this);
 
-    connect(m_networkManager, &QNetworkAccessManager::sslErrors,
-            this, [this](QNetworkReply *reply, const QList<QSslError> &errors) {
+    connect(m_networkManager,
+            &QNetworkAccessManager::sslErrors,
+            this,
+            [this](QNetworkReply *reply, const QList<QSslError> &errors) {
+        Q_UNUSED(errors);
         if (m_settings->isIgnoreSslErrorsEnabled) {
             reply->ignoreSslErrors();
         }
@@ -59,25 +66,11 @@ Application::Application(QObject *parent)
     m_extractor = new Extractor();
     m_extractor->moveToThread(m_extractorThread);
     m_extractorThread->start();
-    connect(m_extractor, &Extractor::completed, this, &Application::extractionCompleted);
-    connect(m_extractor, &Extractor::error, this, &Application::extractionError);
-    connect(m_extractor, &Extractor::progress, this, &Application::extractionProgress);
 
-    m_docsetRegistry = new Registry::DocsetRegistry();
+    m_docsetRegistry = new Registry::DocsetRegistry(m_httpServer);
 
     connect(m_settings, &Settings::updated, this, &Application::applySettings);
     applySettings();
-
-    m_mainWindow = new WidgetUi::MainWindow(this);
-
-    if (m_settings->startMinimized) {
-        if (m_settings->showSystrayIcon && m_settings->minimizeToSystray)
-            return;
-
-        m_mainWindow->showMinimized();
-    } else {
-        m_mainWindow->show();
-    }
 }
 
 Application::~Application()
@@ -85,8 +78,12 @@ Application::~Application()
     m_extractorThread->quit();
     m_extractorThread->wait();
     delete m_extractor;
-    delete m_mainWindow;
     delete m_docsetRegistry;
+
+    m_session->save();
+    delete m_session;
+
+    m_instance = nullptr;
 }
 
 /*!
@@ -99,14 +96,14 @@ Application *Application::instance()
     return m_instance;
 }
 
-WidgetUi::MainWindow *Application::mainWindow() const
-{
-    return m_mainWindow;
-}
-
 QNetworkAccessManager *Application::networkManager() const
 {
     return m_networkManager;
+}
+
+Session *Application::session() const
+{
+    return m_session;
 }
 
 Settings *Application::settings() const
@@ -114,7 +111,7 @@ Settings *Application::settings() const
     return m_settings;
 }
 
-Registry::DocsetRegistry *Application::docsetRegistry()
+Registry::DocsetRegistry *Application::docsetRegistry() const
 {
     return m_docsetRegistry;
 }
@@ -127,6 +124,11 @@ FileManager *Application::fileManager() const
 HttpServer *Application::httpServer() const
 {
     return m_httpServer;
+}
+
+Extractor *Application::extractor() const
+{
+    return m_extractor;
 }
 
 QString Application::cacheLocation()
@@ -160,23 +162,6 @@ QString Application::versionString()
     return v;
 }
 
-void Application::executeQuery(const Registry::SearchQuery &query, bool preventActivation)
-{
-    m_mainWindow->search(query);
-
-    if (preventActivation)
-        return;
-
-    m_mainWindow->bringToFront();
-}
-
-void Application::extract(const QString &filePath, const QString &destination, const QString &root)
-{
-    QMetaObject::invokeMethod(m_extractor, "extract", Qt::QueuedConnection,
-                              Q_ARG(QString, filePath), Q_ARG(QString, destination),
-                              Q_ARG(QString, root));
-}
-
 QNetworkReply *Application::download(const QUrl &url)
 {
     static const QString ua = userAgent();
@@ -185,8 +170,9 @@ QNetworkReply *Application::download(const QUrl &url)
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, ua);
 
-    if (url.host().endsWith(QLatin1String(".zealdocs.org", Qt::CaseInsensitive)))
+    if (url.host().endsWith(QLatin1String(".zealdocs.org", Qt::CaseInsensitive))) {
         request.setRawHeader("X-Zeal-User-Agent", uaJson);
+    }
 
     return m_networkManager->get(request);
 }
@@ -199,14 +185,14 @@ QNetworkReply *Application::download(const QUrl &url)
 */
 void Application::checkForUpdates(bool quiet)
 {
-    QNetworkReply *reply = download(QUrl(ReleasesApiUrl));
+    const QNetworkReply *reply = download(QUrl(ReleasesApiUrl));
     connect(reply, &QNetworkReply::finished, this, [this, quiet]() {
-        QScopedPointer<QNetworkReply, QScopedPointerDeleteLater> reply(
-                    qobject_cast<QNetworkReply *>(sender()));
+        const QScopedPointer<QNetworkReply, QScopedPointerDeleteLater> reply(qobject_cast<QNetworkReply *>(sender()));
 
         if (reply->error() != QNetworkReply::NoError) {
-            if (!quiet)
+            if (!quiet) {
                 emit updateCheckError(reply->errorString());
+            }
             return;
         }
 
@@ -214,14 +200,29 @@ void Application::checkForUpdates(bool quiet)
         const QJsonDocument jsonDoc = QJsonDocument::fromJson(reply->readAll(), &jsonError);
 
         if (jsonError.error != QJsonParseError::NoError) {
-            if (!quiet)
+            if (!quiet) {
                 emit updateCheckError(jsonError.errorString());
+            }
             return;
         }
 
-        const QJsonObject versionInfo = jsonDoc.array().first().toObject(); // Latest is the first.
-        const auto latestVersion
-                = QVersionNumber::fromString(versionInfo[QLatin1String("version")].toString());
+        const QJsonArray releases = jsonDoc.array();
+        if (releases.isEmpty() || !releases.first().isObject()) {
+            if (!quiet) {
+                emit updateCheckError(tr("Server returned an invalid release list."));
+            }
+            return;
+        }
+
+        const QJsonObject versionInfo = releases.first().toObject(); // Latest is the first.
+        const auto latestVersion = QVersionNumber::fromString(versionInfo[QLatin1String("version")].toString());
+        if (latestVersion.isNull()) {
+            if (!quiet) {
+                emit updateCheckError(tr("Server returned an invalid release list."));
+            }
+            return;
+        }
+
         if (latestVersion > version()) {
             emit updateCheckDone(latestVersion.toString());
         } else if (!quiet) {
@@ -232,8 +233,8 @@ void Application::checkForUpdates(bool quiet)
 
 void Application::applySettings()
 {
-    m_docsetRegistry->setStoragePath(m_settings->docsetPath);
     m_docsetRegistry->setFuzzySearchEnabled(m_settings->isFuzzySearchEnabled);
+    m_docsetRegistry->setStoragePath(m_settings->docsetPath);
 
     // HTTP Proxy Settings
     switch (m_settings->proxyType) {
@@ -248,8 +249,8 @@ void Application::applySettings()
     case Settings::ProxyType::Http:
     case Settings::ProxyType::Socks5: {
         const QNetworkProxy::ProxyType type = m_settings->proxyType == Settings::ProxyType::Socks5
-                ? QNetworkProxy::Socks5Proxy
-                : QNetworkProxy::HttpProxy;
+                                                ? QNetworkProxy::Socks5Proxy
+                                                : QNetworkProxy::HttpProxy;
 
         QNetworkProxy proxy(type, m_settings->proxyHost, m_settings->proxyPort);
         if (m_settings->proxyAuthenticate) {
@@ -274,26 +275,21 @@ QString Application::userAgent()
 
 QString Application::userAgentJson() const
 {
-    QJsonObject app = {
-        {QStringLiteral("version"), QCoreApplication::applicationVersion()},
-        {QStringLiteral("qt_version"), qVersion()},
-        {QStringLiteral("install_id"), m_settings->installId}
-    };
+    const QJsonObject app = {{QStringLiteral("version"), QCoreApplication::applicationVersion()},
+                             {QStringLiteral("qt_version"), qVersion()},
+                             {QStringLiteral("install_id"), m_settings->installId}};
 
-    QJsonObject os = {
-        {QStringLiteral("arch"), QSysInfo::currentCpuArchitecture()},
-        {QStringLiteral("name"), QSysInfo::prettyProductName()},
-        {QStringLiteral("product_type"), QSysInfo::productType()},
-        {QStringLiteral("product_version"), QSysInfo::productVersion()},
-        {QStringLiteral("kernel_type"), QSysInfo::kernelType()},
-        {QStringLiteral("kernel_version"), QSysInfo::kernelVersion()},
-        {QStringLiteral("locale"), QLocale::system().name()}
-    };
+    const QJsonObject os = {{QStringLiteral("arch"), QSysInfo::currentCpuArchitecture()},
+                            {QStringLiteral("name"), QSysInfo::prettyProductName()},
+                            {QStringLiteral("product_type"), QSysInfo::productType()},
+                            {QStringLiteral("product_version"), QSysInfo::productVersion()},
+                            {QStringLiteral("kernel_type"), QSysInfo::kernelType()},
+                            {QStringLiteral("kernel_version"), QSysInfo::kernelVersion()},
+                            {QStringLiteral("locale"), QLocale::system().name()}};
 
-    QJsonObject ua = {
-        {QStringLiteral("app"), app},
-        {QStringLiteral("os"), os}
-    };
+    const QJsonObject ua = {{QStringLiteral("app"), app}, {QStringLiteral("os"), os}};
 
     return QString::fromUtf8(QJsonDocument(ua).toJson(QJsonDocument::Compact));
 }
+
+} // namespace Zeal::Core

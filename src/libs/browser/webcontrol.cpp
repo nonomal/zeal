@@ -11,18 +11,30 @@
 
 #include <QDataStream>
 #include <QKeyEvent>
+#include <QLoggingCategory>
+#include <QMetaEnum>
+#include <QTextDocument>
+#include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWebChannel>
 #include <QWebEngineHistory>
 #include <QWebEnginePage>
 #include <QWebEngineSettings>
 
-using namespace Zeal::Browser;
+namespace Zeal::Browser {
+
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.browser.webcontrol")
+
+// Bound recovery attempts so a deterministically crashing page does not thrash forever.
+constexpr int MaxRenderProcessReloadAttempts = 3;
+} // namespace
 
 WebControl::WebControl(QWidget *parent)
     : QWidget(parent)
 {
-    auto layout = new QVBoxLayout(this);
+    auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
@@ -34,10 +46,66 @@ WebControl::WebControl(QWidget *parent)
             return;
         }
 
-        m_webView->setToolTip(link);
+        // Tooltips render anything that looks like HTML; the link text is docset content.
+        m_webView->setToolTip(Qt::convertFromPlainText(link));
     });
     connect(m_webView, &QWebEngineView::titleChanged, this, &WebControl::titleChanged);
-    connect(m_webView, &QWebEngineView::urlChanged, this, &WebControl::urlChanged);
+    connect(m_webView, &QWebEngineView::urlChanged, this, [this](const QUrl &url) {
+        updateWebBridge(url);
+        emit urlChanged(url);
+    });
+    connect(m_webView, &WebView::zoomLevelChanged, this, &WebControl::zoomLevelChanged);
+
+    // On a failed load that set no title, relabel the tab to signal the failure.
+    connect(m_webView, &QWebEngineView::loadFinished, this, [this](bool ok) {
+        if (ok) {
+            m_renderProcessReloadAttempts = 0;
+            return;
+        }
+
+        qCWarning(log, "Failed to load '%s'.", qPrintable(m_webView->url().toString()));
+        if (m_webView->title().isEmpty()) {
+            emit titleChanged(tr("Couldn't load page"));
+        }
+    });
+
+    // A crashed render process leaves a blank page and never updates the title. Reload a
+    // bounded number of times to recover, then relabel the tab if it keeps dying.
+    connect(m_webView,
+            &QWebEngineView::renderProcessTerminated,
+            this,
+            [this](QWebEnginePage::RenderProcessTerminationStatus status, int exitCode) {
+        if (status == QWebEnginePage::NormalTerminationStatus) {
+            return;
+        }
+
+        const char *statusName = QMetaEnum::fromType<QWebEnginePage::RenderProcessTerminationStatus>().valueToKey(
+            status);
+        qCWarning(log,
+                  "Render process for '%s' terminated (%s, exit code %d).",
+                  qPrintable(m_webView->url().toString()),
+                  statusName,
+                  exitCode);
+
+        if (m_renderProcessReloadAttempts < MaxRenderProcessReloadAttempts) {
+            ++m_renderProcessReloadAttempts;
+            // Reloading directly from the termination handler is not supported; defer it.
+            // Skip if the user has navigated away in the meantime.
+            const QUrl crashedUrl = m_webView->url();
+            QTimer::singleShot(0, m_webView, [this, crashedUrl]() {
+                if (m_webView->url() == crashedUrl) {
+                    m_webView->reload();
+                }
+            });
+            return;
+        }
+
+        qCWarning(log,
+                  "Giving up reloading '%s' after %d attempts.",
+                  qPrintable(m_webView->url().toString()),
+                  MaxRenderProcessReloadAttempts);
+        emit titleChanged(tr("Couldn't load page"));
+    });
 
     layout->addWidget(m_webView);
 
@@ -57,6 +125,11 @@ int WebControl::zoomLevel() const
 void WebControl::setZoomLevel(int level)
 {
     m_webView->setZoomLevel(level);
+}
+
+int WebControl::zoomLevelPercentage() const
+{
+    return WebView::availableZoomLevels().value(m_webView->zoomLevel(), 100);
 }
 
 void WebControl::zoomIn()
@@ -81,16 +154,60 @@ void WebControl::setJavaScriptEnabled(bool enabled)
 
 void WebControl::setWebBridgeObject(const QString &name, QObject *object)
 {
+    m_webBridgeName = name;
+    m_webBridgeObject = object;
+
+    // Install is a no-op while a channel exists, so drop the old one first.
+    removeWebBridge();
+
+    updateWebBridge(m_webView->url());
+}
+
+void WebControl::updateWebBridge(const QUrl &url)
+{
+    if (url.scheme() != QLatin1String("qrc") || m_webBridgeName.isEmpty() || m_webBridgeObject == nullptr) {
+        removeWebBridge();
+        return;
+    }
+
+    installWebBridge();
+}
+
+void WebControl::installWebBridge()
+{
     QWebEnginePage *page = m_webView->page();
+    if (page->webChannel() != nullptr || m_webBridgeName.isEmpty() || m_webBridgeObject == nullptr) {
+        return;
+    }
 
-    QWebChannel *channel = new QWebChannel(page);
-    channel->registerObject(name, object);
-
+    auto *channel = new QWebChannel(page);
+    channel->registerObject(m_webBridgeName, m_webBridgeObject);
     page->setWebChannel(channel);
+}
+
+void WebControl::removeWebBridge()
+{
+    QWebEnginePage *page = m_webView->page();
+    QWebChannel *channel = page->webChannel();
+    if (channel == nullptr) {
+        return;
+    }
+
+    page->setWebChannel(nullptr);
+    channel->deleteLater();
 }
 
 void WebControl::load(const QUrl &url)
 {
+    m_renderProcessReloadAttempts = 0;
+
+    // Register before the load so the qrc document's scripts find the transport, but do not
+    // tear down here: a rejected navigation would leave the current page without its bridge.
+    // urlChanged removes it once the navigation commits.
+    if (url.scheme() == QLatin1String("qrc")) {
+        installWebBridge();
+    }
+
     m_webView->load(url);
 }
 
@@ -162,12 +279,11 @@ QByteArray WebControl::saveHistory() const
 
 void WebControl::keyPressEvent(QKeyEvent *event)
 {
-    switch (event->key()) {
-    case Qt::Key_Slash:
+    if (event->key() == Qt::Key_Slash) {
         activateSearchBar();
-        break;
-    default:
+    } else {
         event->ignore();
-        break;
     }
 }
+
+} // namespace Zeal::Browser

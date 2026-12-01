@@ -11,31 +11,30 @@
 #include <core/settings.h>
 #include <ui/browsertab.h>
 #include <ui/mainwindow.h>
+#include <ui/widgets/iconhelper.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QVector>
+#include <QWebEngineContextMenuRequest>
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 #include <QWheelEvent>
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-#include <QWebEngineContextMenuData>
-#else
-#include <QWebEngineContextMenuRequest>
-#endif
+#include <limits>
 
-using namespace Zeal::Browser;
+namespace Zeal::Browser {
 
 WebView::WebView(QWidget *parent)
     : QWebEngineView(parent)
 {
     setPage(new WebPage(this));
-    setZoomLevel(defaultZoomLevel());
+
+    applyDefaultZoom();
 
     // Enable plugins for PDF support.
     settings()->setAttribute(QWebEngineSettings::PluginsEnabled, true);
@@ -50,35 +49,59 @@ int WebView::zoomLevel() const
     return m_zoomLevel;
 }
 
+void WebView::applyDefaultZoom()
+{
+    setZoomLevel(nearestZoomLevel(Core::Application::instance()->settings()->defaultZoomPercentage));
+}
+
+int WebView::nearestZoomLevel(int percentage)
+{
+    const QList<int> &levels = availableZoomLevels();
+    if (percentage < levels.first() || percentage > levels.last()) {
+        return defaultZoomLevel();
+    }
+
+    int nearest = defaultZoomLevel();
+    int minDelta = std::numeric_limits<int>::max();
+    for (qsizetype i = 0; i < levels.size(); ++i) {
+        const int delta = qAbs(levels.at(i) - percentage);
+        if (delta < minDelta) {
+            minDelta = delta;
+            nearest = static_cast<int>(i);
+        }
+    }
+
+    return nearest;
+}
+
 void WebView::setZoomLevel(int level)
 {
+    level = qBound(0, level, static_cast<int>(availableZoomLevels().size()) - 1);
+
     if (level == m_zoomLevel) {
         return;
     }
 
-    level = qMax(0, level);
-    level = qMin(level, availableZoomLevels().size() - 1);
-
     m_zoomLevel = level;
+    setZoomFactor(availableZoomLevels().at(level) / 100.0);
 
-    // Scale the webview relative to the DPI of the screen.
-    const double dpiZoomFactor = logicalDpiY() / 96.0;
-
-    setZoomFactor(availableZoomLevels().at(level) / 100.0 * dpiZoomFactor);
     emit zoomLevelChanged();
 }
 
-const QVector<int> &WebView::availableZoomLevels()
+const QList<int> &WebView::availableZoomLevels()
 {
-    static const QVector<int> zoomLevels = {30, 40, 50, 67, 80, 90, 100,
-                                            110, 120, 133, 150, 170, 200,
-                                            220, 233, 250, 270, 285, 300};
+    // clang-format off
+    static const QList<int> zoomLevels = {30, 40, 50, 67, 80, 90, 100,
+                                          110, 120, 133, 150, 170, 200,
+                                          220, 233, 250, 270, 285, 300};
+    // clang-format on
+
     return zoomLevels;
 }
 
 int WebView::defaultZoomLevel()
 {
-    static const int level = availableZoomLevels().indexOf(100);
+    static const int level = static_cast<int>(availableZoomLevels().indexOf(100));
     return level;
 }
 
@@ -94,79 +117,81 @@ void WebView::zoomOut()
 
 void WebView::resetZoom()
 {
-    setZoomLevel(defaultZoomLevel());
+    applyDefaultZoom();
 }
 
 QWebEngineView *WebView::createWindow(QWebEnginePage::WebWindowType type)
 {
-    Q_UNUSED(type)
-    return Core::Application::instance()->mainWindow()->createTab()->webControl()->m_webView;
+    auto *mw = qobject_cast<WidgetUi::MainWindow *>(window());
+    if (mw == nullptr) {
+        return nullptr;
+    }
+
+    const bool activate = (type != QWebEnginePage::WebBrowserBackgroundTab);
+    return mw->createTab(QUrl(QStringLiteral("about:blank")), activate)->webControl()->m_webView;
 }
 
 void WebView::contextMenuEvent(QContextMenuEvent *event)
 {
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    const QWebEngineContextMenuData& contextData = page()->contextMenuData();
-
-    if (!contextData.isValid()) {
-        QWebEngineView::contextMenuEvent(event);
-        return;
-    }
-#else
-    QWebEngineContextMenuRequest *contextMenuRequest = lastContextMenuRequest();
+    const QWebEngineContextMenuRequest *contextMenuRequest = lastContextMenuRequest();
     if (contextMenuRequest == nullptr) {
         QWebEngineView::contextMenuEvent(event);
         return;
     }
-#endif
 
     event->accept();
 
-    if (m_contextMenu) {
+    if (m_contextMenu != nullptr) {
         m_contextMenu->deleteLater();
     }
 
     m_contextMenu = new QMenu(this);
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    QUrl linkUrl = contextData.linkUrl();
-#else
-    QUrl linkUrl = contextMenuRequest->linkUrl();
-#endif
-
+    const QUrl linkUrl = contextMenuRequest->linkUrl();
     if (linkUrl.isValid()) {
         const QString scheme = linkUrl.scheme();
 
         if (scheme != QLatin1String("javascript")) {
-            m_contextMenu->addAction(tr("Open Link in New Tab"), this, [this]() {
+            // Tabler has no dedicated new-tab glyph yet, so app-window stands in for the
+            // fallback. See https://github.com/tabler/tabler-icons/issues/1535.
+            m_contextMenu->addAction(WidgetUi::IconHelper::fromTheme(QStringLiteral("tab-new"),
+                                                                     QStringLiteral(":/icons/tabler/app-window.svg")),
+                                     tr("Open Link in New Tab"),
+                                     this,
+                                     [this]() {
                 triggerPageAction(QWebEnginePage::WebAction::OpenLinkInNewWindow);
             });
         }
 
         if (scheme != QLatin1String("qrc")) {
-            if (scheme != QLatin1String("javascript")) {
-                m_contextMenu->addAction(tr("Open Link in Desktop Browser"), this, [linkUrl]() {
+            // A file: or custom-scheme link would be executed by the OS rather than browsed.
+            if (WebPage::isExternalSchemeAllowed(linkUrl)) {
+                m_contextMenu->addAction(WidgetUi::IconHelper::fromResource(
+                                             QStringLiteral(":/icons/tabler/external-link.svg")),
+                                         tr("Open Link in Desktop Browser"),
+                                         this,
+                                         [linkUrl]() {
                     QDesktopServices::openUrl(linkUrl);
                 });
             }
 
-            m_contextMenu->addAction(pageAction(QWebEnginePage::CopyLinkToClipboard));
+            QAction *copyLinkAction = pageAction(QWebEnginePage::CopyLinkToClipboard);
+            copyLinkAction->setIcon(WidgetUi::IconHelper::fromTheme(QStringLiteral("insert-link"),
+                                                                    QStringLiteral(":/icons/tabler/link.svg")));
+            m_contextMenu->addAction(copyLinkAction);
         }
     }
 
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    const QString selectedText = contextData.selectedText();
-#else
     const QString selectedText = contextMenuRequest->selectedText();
-#endif
-
     if (!selectedText.isEmpty()) {
         if (!m_contextMenu->isEmpty()) {
             m_contextMenu->addSeparator();
         }
 
-        m_contextMenu->addAction(pageAction(QWebEnginePage::Copy));
+        QAction *copyAction = pageAction(QWebEnginePage::Copy);
+        copyAction->setIcon(
+            WidgetUi::IconHelper::fromTheme(QStringLiteral("edit-copy"), QStringLiteral(":/icons/tabler/copy.svg")));
+        m_contextMenu->addAction(copyAction);
     }
 
     if (!linkUrl.isValid() && url().scheme() != QLatin1String("qrc")) {
@@ -174,13 +199,27 @@ void WebView::contextMenuEvent(QContextMenuEvent *event)
             m_contextMenu->addSeparator();
         }
 
-        m_contextMenu->addAction(pageAction(QWebEnginePage::Back));
-        m_contextMenu->addAction(pageAction(QWebEnginePage::Forward));
-        m_contextMenu->addSeparator();
+        QAction *backAction = pageAction(QWebEnginePage::Back);
+        backAction->setIcon(WidgetUi::IconHelper::fromTheme(QStringLiteral("go-previous"),
+                                                            QStringLiteral(":/icons/tabler/arrow-left.svg")));
+        m_contextMenu->addAction(backAction);
 
-        m_contextMenu->addAction(tr("Open Page in Desktop Browser"), this, [this]() {
-            QDesktopServices::openUrl(url());
-        });
+        QAction *forwardAction = pageAction(QWebEnginePage::Forward);
+        forwardAction->setIcon(WidgetUi::IconHelper::fromTheme(QStringLiteral("go-next"),
+                                                               QStringLiteral(":/icons/tabler/arrow-right.svg")));
+        m_contextMenu->addAction(forwardAction);
+
+        if (WebPage::isExternalSchemeAllowed(url())) {
+            m_contextMenu->addSeparator();
+
+            m_contextMenu->addAction(WidgetUi::IconHelper::fromResource(
+                                         QStringLiteral(":/icons/tabler/external-link.svg")),
+                                     tr("Open Page in Desktop Browser"),
+                                     this,
+                                     [this]() {
+                QDesktopServices::openUrl(url());
+            });
+        }
     }
 
     if (m_contextMenu->isEmpty()) {
@@ -219,7 +258,7 @@ bool WebView::handleMouseReleaseEvent(QMouseEvent *event)
 
 bool WebView::handleWheelEvent(QWheelEvent *event)
 {
-    if (event->modifiers() & Qt::ControlModifier) {
+    if (event->modifiers().testFlag(Qt::ControlModifier)) {
         const QPoint angleDelta = event->angleDelta();
         int delta = qAbs(angleDelta.x()) > qAbs(angleDelta.y()) ? angleDelta.x() : angleDelta.y();
         const int direction = delta > 0 ? 1 : -1;
@@ -263,3 +302,5 @@ bool WebView::eventFilter(QObject *watched, QEvent *event)
 
     return QWebEngineView::eventFilter(watched, event);
 }
+
+} // namespace Zeal::Browser

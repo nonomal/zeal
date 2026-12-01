@@ -7,12 +7,16 @@
 
 #include <ui/widgets/layouthelper.h>
 
+#include <QLoggingCategory>
 #include <QVBoxLayout>
 
 #include <utility>
 
-using namespace Zeal;
-using namespace Zeal::Sidebar;
+namespace Zeal::Sidebar {
+
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.sidebar.proxyview")
+} // namespace
 
 ProxyView::ProxyView(ViewProvider *provider, QString id, QWidget *parent)
     : View(parent)
@@ -22,14 +26,15 @@ ProxyView::ProxyView(ViewProvider *provider, QString id, QWidget *parent)
     setLayout(WidgetUi::LayoutHelper::createBorderlessLayout<QVBoxLayout>());
 
     connect(m_viewProvider, &ViewProvider::viewChanged, this, [this]() {
-        auto view = m_viewProvider->view(m_viewId);
+        auto *view = m_viewProvider->view(m_viewId);
         if (view == nullptr) {
-            qWarning("ViewProvider returned invalid view!");
+            qCWarning(log, "ViewProvider returned invalid view for id '%s'.", qPrintable(m_viewId));
             return;
         }
 
-        if (m_view == view)
+        if (m_view == view) {
             return;
+        }
 
         clearCurrentView();
         layout()->addWidget(view);
@@ -47,10 +52,14 @@ void ProxyView::clearCurrentView()
 {
     // Unparent the view, because we don't own it.
     QLayout *l = layout();
-    if (l->isEmpty())
+    if (l->isEmpty() || m_view == nullptr) {
         return;
+    }
 
     m_view->hide();
     l->removeWidget(m_view);
     m_view->setParent(nullptr);
+    m_view = nullptr;
 }
+
+} // namespace Zeal::Sidebar

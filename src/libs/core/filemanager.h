@@ -6,20 +6,20 @@
 
 #include <QObject>
 
-namespace Zeal {
-namespace Core {
+namespace Zeal::Core {
 
 class FileManager final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(FileManager)
+    Q_DISABLE_COPY_MOVE(FileManager)
 public:
     explicit FileManager(QObject *parent = nullptr);
+    ~FileManager() override = default;
 
-    bool removeRecursively(const QString &path);
+    static bool removeRecursively(const QString &path);
+    static void removePendingDeletions(const QString &path);
 };
 
-} // namespace Core
-} // namespace Zeal
+} // namespace Zeal::Core
 
 #endif // ZEAL_CORE_FILEMANAGER_H

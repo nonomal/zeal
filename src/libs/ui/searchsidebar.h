@@ -24,45 +24,50 @@ class SearchQuery;
 
 namespace WidgetUi {
 
+class EmptyStateLabel;
 class SearchEdit;
 
 class SearchSidebar final : public Sidebar::View
 {
     Q_OBJECT
-    Q_DISABLE_COPY(SearchSidebar)
+    Q_DISABLE_COPY_MOVE(SearchSidebar)
 public:
     explicit SearchSidebar(QWidget *parent = nullptr);
+    ~SearchSidebar() override = default;
+
     SearchSidebar *clone(QWidget *parent = nullptr) const;
 
     Registry::SearchModel *pageTocModel() const;
 
-signals:
-    void activated();
-    void navigationRequested(const QUrl &url);
-
-public slots:
     void focusSearchEdit(bool clear = false);
     void search(const Registry::SearchQuery &query);
 
-private slots:
-    void navigateToIndex(const QModelIndex &index);
-    void navigateToIndexAndActivate(const QModelIndex &index);
-    void navigateToSelectionWithDelay(const QItemSelection &selection);
-    void setupSearchBoxCompletions();
+    bool eventFilter(QObject *object, QEvent *event) override;
+
+signals:
+    void activated();
+    void navigationRequested(const QUrl &url);
+    void openInNewTabRequested(const QUrl &url, bool activate = false);
 
 protected:
-    bool eventFilter(QObject *object, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
 
 private:
     explicit SearchSidebar(const SearchSidebar *other, QWidget *parent = nullptr);
     void setTreeViewModel(QAbstractItemModel *model, bool isRootDecorated);
 
+    void navigateToIndex(const QModelIndex &index);
+    void navigateToIndexAndActivate(const QModelIndex &index);
+    void navigateToSelectionWithDelay(const QItemSelection &selection);
+    void setupSearchBoxCompletions();
+    void updateEmptyState();
+
     SearchEdit *m_searchEdit = nullptr;
     bool m_pendingSearchEditFocus = false;
 
     // Index and search results tree view state.
     QTreeView *m_treeView = nullptr;
+    EmptyStateLabel *m_treeViewEmptyState = nullptr;
     QModelIndexList m_expandedIndexList;
     int m_pendingVerticalPosition = 0;
     Registry::SearchModel *m_searchModel = nullptr;

@@ -7,8 +7,7 @@
 
 #include <QStyledItemDelegate>
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 class SearchItemDelegate : public QStyledItemDelegate
 {
@@ -19,21 +18,21 @@ public:
     QList<int> decorationRoles() const;
     void setDecorationRoles(const QList<int> &roles);
 
-    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option,
-                   const QModelIndex &index) override;
-    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-               const QModelIndex &index) const override;
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    int textHighlightRole() const;
+    void setTextHighlightRole(int role);
 
-public slots:
-    void setHighlight(const QString &text);
+    bool helpEvent(QHelpEvent *event,
+                   QAbstractItemView *view,
+                   const QStyleOptionViewItem &option,
+                   const QModelIndex &index) override;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
 private:
     QList<int> m_decorationRoles = {Qt::DecorationRole};
-    QString m_highlight;
+    int m_textHighlightRole = -1;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_SEARCHITEMDELEGATE_H

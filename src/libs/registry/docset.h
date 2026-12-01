@@ -6,28 +6,34 @@
 #define ZEAL_REGISTRY_DOCSET_H
 
 #include <QIcon>
+#include <QList>
 #include <QMap>
 #include <QMetaObject>
 #include <QMultiMap>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <utility>
+
 namespace Zeal {
 
 namespace Util {
-class SQLiteDatabase;
-}
+class Database;
+class TarixArchive;
+} // namespace Util
 
 namespace Registry {
 
-class CancellationToken;
 struct SearchResult;
 
 class Docset final
 {
-    Q_DISABLE_COPY(Docset)
+    Q_DISABLE_COPY_MOVE(Docset)
 public:
     explicit Docset(QString path);
-    virtual ~Docset();
+    ~Docset();
 
     bool isValid() const;
 
@@ -41,23 +47,33 @@ public:
 
     QString path() const;
     QString documentPath() const;
+
+    bool isArchived() const;
+    std::optional<QByteArray> readDocument(const QString &path) const;
+
     QIcon icon() const;
-    QIcon symbolTypeIcon(const QString &symbolType) const;
+    static QIcon symbolTypeIcon(const QString &symbolType);
     QUrl indexFileUrl() const;
 
     QMap<QString, int> symbolCounts() const;
     int symbolCount(const QString &symbolType) const;
 
-    const QMultiMap<QString, QUrl> &symbols(const QString &symbolType) const;
+    const QList<std::pair<QString, QUrl>> &symbols(const QString &symbolType) const;
 
-    QList<SearchResult> search(const QString &query, const CancellationToken &token) const;
+    QList<SearchResult> search(const QString &query, const std::atomic_bool &canceled) const;
     QList<SearchResult> relatedLinks(const QUrl &url) const;
 
-    // FIXME: This a temporary solution to create URL on demand.
-    QUrl searchResultUrl(const SearchResult &result) const;
+    // Update availability lives here until a proper docset catalog implementation exists.
+    struct UpdateInfo
+    {
+        QString version;
+        int revision = 0;
+        qint64 size = 0; // Compressed archive size in bytes; 0 when unknown (e.g. user dash feeds).
+    };
 
-    // FIXME: This is an ugly workaround before we have a proper docset sources implementation
-    bool hasUpdate = false;
+    bool hasUpdate() const;
+    const std::optional<UpdateInfo> &update() const;
+    void setUpdate(std::optional<UpdateInfo> update);
 
     QUrl baseUrl() const;
     void setBaseUrl(const QUrl &baseUrl);
@@ -99,13 +115,16 @@ private:
 
     QMultiMap<QString, QString> m_symbolStrings;
     QMap<QString, int> m_symbolCounts;
-    mutable QMap<QString, QMultiMap<QString, QUrl>> m_symbols;
-    Util::SQLiteDatabase *m_db = nullptr;
+    mutable QMap<QString, QList<std::pair<QString, QUrl>>> m_symbols;
+    Util::Database *m_db = nullptr;
+    std::unique_ptr<Util::TarixArchive> m_tarixArchive;
 
     bool m_isFuzzySearchEnabled = false;
     bool m_isJavaScriptEnabled = false;
 
     QUrl m_baseUrl;
+
+    std::optional<UpdateInfo> m_update;
 };
 
 } // namespace Registry

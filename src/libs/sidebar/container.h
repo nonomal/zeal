@@ -8,8 +8,7 @@
 
 class QSplitter;
 
-namespace Zeal {
-namespace Sidebar {
+namespace Zeal::Sidebar {
 
 class View;
 
@@ -17,7 +16,7 @@ class View;
 class Container : public QWidget
 {
     Q_OBJECT
-    Q_DISABLE_COPY(Container)
+    Q_DISABLE_COPY_MOVE(Container)
 public:
     explicit Container(QWidget *parent = nullptr);
     ~Container() override;
@@ -30,7 +29,6 @@ private:
     QList<View *> m_views;
 };
 
-} // namespace Sidebar
-} // namespace Zeal
+} // namespace Zeal::Sidebar
 
 #endif // ZEAL_SIDEBAR_CONTAINER_H

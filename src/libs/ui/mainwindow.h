@@ -6,10 +6,14 @@
 #define ZEAL_WIDGETUI_MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QUrl>
 
 class QxtGlobalShortcut;
 
-class QSystemTrayIcon;
+class QAction;
+class QMenuBar;
+class QSplitter;
+class QStackedWidget;
 class QTabBar;
 
 namespace Zeal {
@@ -25,13 +29,9 @@ class Settings;
 
 namespace Registry {
 class SearchQuery;
-} //namespace Registry
+} // namespace Registry
 
 namespace WidgetUi {
-
-namespace Ui {
-class MainWindow;
-} // namespace Ui
 
 class BrowserTab;
 class SidebarViewProvider;
@@ -39,16 +39,18 @@ class SidebarViewProvider;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
+    Q_DISABLE_COPY_MOVE(MainWindow)
 public:
     explicit MainWindow(Core::Application *app, QWidget *parent = nullptr);
     ~MainWindow() override;
 
     void search(const Registry::SearchQuery &query);
     void bringToFront();
-    BrowserTab *createTab();
+    BrowserTab *createTab(const QUrl &url = QUrl(), bool activate = true);
 
-public slots:
     void toggleWindow();
+
+    bool eventFilter(QObject *object, QEvent *event) override;
 
 signals:
     void currentTabChanged();
@@ -56,44 +58,49 @@ signals:
 protected:
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
-    bool eventFilter(QObject *object, QEvent *event) override;
     void keyPressEvent(QKeyEvent *keyEvent) override;
 
-private slots:
+private:
     void applySettings();
     void closeTab(int index = -1);
     void moveTab(int from, int to);
     void duplicateTab(int index);
 
-private:
+    void setupMainMenu();
+    void setupShortcuts();
     void setupTabBar();
 
-    void addTab(BrowserTab *tab, int index = -1);
+    void addTab(BrowserTab *tab, int index = -1, bool activate = true);
     BrowserTab *currentTab() const;
     BrowserTab *tabAt(int index) const;
 
-    void createTrayIcon();
-    void removeTrayIcon();
-
     void syncTabState(BrowserTab *tab);
+    void updateWindowTitle(const QString &pageTitle);
 
-    Ui::MainWindow *ui = nullptr;
     Core::Application *m_application = nullptr;
     Core::Settings *m_settings = nullptr;
 
     Browser::WebBridge *m_webBridge = nullptr;
 
-    QMenu *m_backMenu = nullptr;
-    QMenu *m_forwardMenu = nullptr;
-
     QxtGlobalShortcut *m_globalShortcut = nullptr;
 
+    QMenuBar *m_menuBar = nullptr;
     QTabBar *m_tabBar = nullptr;
 
-    friend class SidebarViewProvider;
-    SidebarViewProvider *m_sbViewProvider = nullptr;
+    QSplitter *m_splitter = nullptr;
+    QStackedWidget *m_webViewStack = nullptr;
 
-    QSystemTrayIcon *m_trayIcon = nullptr;
+    // TODO: Replace with proper action manager.
+    QAction *m_showDocsetManagerAction = nullptr;
+    QAction *m_showPreferencesAction = nullptr;
+    QAction *m_showSidebarAction = nullptr;
+#ifndef Q_OS_MACOS
+    QAction *m_showMenuBarAction = nullptr;
+#endif
+
+    friend class SidebarViewProvider;
+
+    QByteArray m_savedGeometry;
 };
 
 } // namespace WidgetUi

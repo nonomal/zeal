@@ -33,21 +33,29 @@
 #include "qxtglobalshortcut_p.h"
 
 #include <QGuiApplication>
-
 #include <qt_windows.h>
+
+namespace {
+// Shift-state bits returned in the high byte of VkKeyScan.
+constexpr unsigned int VkShiftStateShift = 0x1U;
+constexpr unsigned int VkShiftStateCtrl = 0x2U;
+constexpr unsigned int VkShiftStateAlt = 0x4U;
+
+// VkKeyScanW only accepts values representable in a WCHAR.
+constexpr int WcharKeyLimit = 0x10000;
+} // namespace
 
 bool QxtGlobalShortcutPrivate::isSupported()
 {
     return QGuiApplication::platformName() == QLatin1String("windows");
 }
 
-bool QxtGlobalShortcutPrivate::nativeEventFilter(const QByteArray &eventType,
-                                                 void *message, NativeEventFilterResult *result)
+bool QxtGlobalShortcutPrivate::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
 {
     Q_UNUSED(eventType)
     Q_UNUSED(result)
 
-    MSG *msg = static_cast<MSG *>(message);
+    const MSG *msg = static_cast<MSG *>(message);
     if (msg->message == WM_HOTKEY) {
         const quint32 keycode = HIWORD(msg->lParam);
         const quint32 modifiers = LOWORD(msg->lParam);
@@ -61,22 +69,27 @@ quint32 QxtGlobalShortcutPrivate::nativeModifiers(Qt::KeyboardModifiers modifier
 {
     // MOD_ALT, MOD_CONTROL, (MOD_KEYUP), MOD_SHIFT, MOD_WIN
     quint32 native = 0;
-    if (modifiers & Qt::ShiftModifier)
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
         native |= MOD_SHIFT;
-    if (modifiers & Qt::ControlModifier)
+    }
+    if (modifiers.testFlag(Qt::ControlModifier)) {
         native |= MOD_CONTROL;
-    if (modifiers & Qt::AltModifier)
+    }
+    if (modifiers.testFlag(Qt::AltModifier)) {
         native |= MOD_ALT;
-    if (modifiers & Qt::MetaModifier)
+    }
+    if (modifiers.testFlag(Qt::MetaModifier)) {
         native |= MOD_WIN;
+    }
     // TODO: resolve these?
-    //if (modifiers & Qt::KeypadModifier)
-    //if (modifiers & Qt::GroupSwitchModifier)
+    // if (modifiers & Qt::KeypadModifier)
+    // if (modifiers & Qt::GroupSwitchModifier)
     return native;
 }
 
-quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
+quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key, quint32 &extraNativeMods)
 {
+    extraNativeMods = 0;
     switch (key) {
     case Qt::Key_Escape:
         return VK_ESCAPE;
@@ -183,8 +196,8 @@ quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
     case Qt::Key_MediaStop:
         return VK_MEDIA_STOP;
         // couldn't find those in VK_*
-        //case Qt::Key_MediaLast:
-        //case Qt::Key_MediaRecord:
+        // case Qt::Key_MediaLast:
+        // case Qt::Key_MediaRecord:
     case Qt::Key_VolumeDown:
         return VK_VOLUME_DOWN;
     case Qt::Key_VolumeUp:
@@ -203,8 +216,6 @@ quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
     case Qt::Key_7:
     case Qt::Key_8:
     case Qt::Key_9:
-        return key;
-
         // letters
     case Qt::Key_A:
     case Qt::Key_B:
@@ -235,16 +246,34 @@ quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
         return key;
 
     default:
+        // For keys not in the switch (shifted symbols like ?, !, etc.),
+        // ask Windows to resolve the character to a virtual key + shift state.
+        if (key < WcharKeyLimit) {
+            const SHORT vk = VkKeyScanW(static_cast<WCHAR>(key));
+            if (vk != -1) {
+                const unsigned int shiftState = HIBYTE(vk);
+                if ((shiftState & VkShiftStateShift) != 0) {
+                    extraNativeMods |= MOD_SHIFT;
+                }
+                if ((shiftState & VkShiftStateCtrl) != 0) {
+                    extraNativeMods |= MOD_CONTROL;
+                }
+                if ((shiftState & VkShiftStateAlt) != 0) {
+                    extraNativeMods |= MOD_ALT;
+                }
+                return LOBYTE(vk);
+            }
+        }
         return 0;
     }
 }
 
 bool QxtGlobalShortcutPrivate::registerShortcut(quint32 nativeKey, quint32 nativeMods)
 {
-    return RegisterHotKey(0, nativeMods ^ nativeKey, nativeMods, nativeKey);
+    return RegisterHotKey(nullptr, static_cast<int>(nativeMods ^ nativeKey), nativeMods, nativeKey) != 0;
 }
 
 bool QxtGlobalShortcutPrivate::unregisterShortcut(quint32 nativeKey, quint32 nativeMods)
 {
-    return UnregisterHotKey(0, nativeMods ^ nativeKey);
+    return UnregisterHotKey(nullptr, static_cast<int>(nativeMods ^ nativeKey)) != 0;
 }

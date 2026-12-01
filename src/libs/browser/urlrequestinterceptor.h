@@ -7,22 +7,22 @@
 
 #include <QWebEngineUrlRequestInterceptor>
 
-namespace Zeal {
-namespace Browser {
+namespace Zeal::Browser {
 
 class UrlRequestInterceptor final : public QWebEngineUrlRequestInterceptor
 {
     Q_OBJECT
-    Q_DISABLE_COPY(UrlRequestInterceptor)
+    Q_DISABLE_COPY_MOVE(UrlRequestInterceptor)
 public:
-    UrlRequestInterceptor(QObject *parent = nullptr);
+    explicit UrlRequestInterceptor(QObject *parent = nullptr);
+    ~UrlRequestInterceptor() override = default;
+
     void interceptRequest(QWebEngineUrlRequestInfo &info) override;
 
 private:
-    void blockRequest(QWebEngineUrlRequestInfo &info);
+    static void blockRequest(QWebEngineUrlRequestInfo &info);
 };
 
-} // namespace Browser
-} // namespace Zeal
+} // namespace Zeal::Browser
 
 #endif // ZEAL_BROWSER_URLREQUESTINTERCEPTOR_H

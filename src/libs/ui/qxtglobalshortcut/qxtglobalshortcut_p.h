@@ -36,26 +36,25 @@
 #include <QAbstractNativeEventFilter>
 #include <QHash>
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-#define NativeEventFilterResult long
-#else
-#define NativeEventFilterResult qintptr
-#endif
-
 class QKeySequence;
-
 class QxtGlobalShortcut;
 
 class QxtGlobalShortcutPrivate : public QAbstractNativeEventFilter
 {
+    Q_DISABLE_COPY_MOVE(QxtGlobalShortcutPrivate)
+
     QxtGlobalShortcut *q_ptr = nullptr;
     Q_DECLARE_PUBLIC(QxtGlobalShortcut)
 public:
-    QxtGlobalShortcutPrivate(QxtGlobalShortcut *qq);
+    explicit QxtGlobalShortcutPrivate(QxtGlobalShortcut *qq);
     ~QxtGlobalShortcutPrivate() override;
 
+    // Sentinel value for "no key bound"; Qt::Key has no zero member of its own.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    static constexpr Qt::Key UnsetKey = Qt::Key(0);
+
     bool enabled = true;
-    Qt::Key key = Qt::Key(0);
+    Qt::Key key = UnsetKey;
     Qt::KeyboardModifiers mods = Qt::NoModifier;
 
 #ifndef Q_OS_MACOS
@@ -65,13 +64,16 @@ public:
     bool setShortcut(const QKeySequence &shortcut);
     bool unsetShortcut();
 
-    bool nativeEventFilter(const QByteArray &eventType, void *message, NativeEventFilterResult *result) override;
+    bool nativeRegister();
+    bool nativeUnregister();
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
     static bool isSupported();
     static bool activateShortcut(quint32 nativeKey, quint32 nativeMods);
 
 private:
-    static quint32 nativeKeycode(Qt::Key keycode);
+    static quint32 nativeKeycode(Qt::Key keycode, quint32 &extraNativeMods);
     static quint32 nativeModifiers(Qt::KeyboardModifiers modifiers);
 
     static bool registerShortcut(quint32 nativeKey, quint32 nativeMods);

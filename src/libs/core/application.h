@@ -15,12 +15,7 @@ namespace Zeal {
 
 namespace Registry {
 class DocsetRegistry;
-class SearchQuery;
 } // namespace Registry
-
-namespace WidgetUi {
-class MainWindow;
-} // namespace WidgetUi
 
 namespace Core {
 
@@ -28,53 +23,47 @@ class Extractor;
 class FileManager;
 class HttpServer;
 class Settings;
+struct Session;
 
 class Application final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(Application)
+    Q_DISABLE_COPY_MOVE(Application)
 public:
-    explicit Application(QObject *parent = nullptr);
+    explicit Application(quint16 httpServerPort = 0, QObject *parent = nullptr);
     ~Application() override;
 
     static Application *instance();
 
-    WidgetUi::MainWindow *mainWindow() const;
-
     QNetworkAccessManager *networkManager() const;
+    Session *session() const;
     Settings *settings() const;
 
-    Registry::DocsetRegistry *docsetRegistry();
+    Registry::DocsetRegistry *docsetRegistry() const;
     FileManager *fileManager() const;
     HttpServer *httpServer() const;
+    Extractor *extractor() const;
 
     static QString cacheLocation();
     static QString configLocation();
     static QVersionNumber version();
     static QString versionString();
 
-public slots:
-    void executeQuery(const Registry::SearchQuery &query, bool preventActivation);
-    void extract(const QString &filePath, const QString &destination, const QString &root = QString());
     QNetworkReply *download(const QUrl &url);
     void checkForUpdates(bool quiet = false);
 
 signals:
-    void extractionCompleted(const QString &filePath);
-    void extractionError(const QString &filePath, const QString &errorString);
-    void extractionProgress(const QString &filePath, qint64 extracted, qint64 total);
     void updateCheckDone(const QString &version = QString());
     void updateCheckError(const QString &message);
 
-private slots:
-    void applySettings();
-
 private:
+    void applySettings();
     static inline QString userAgent();
     QString userAgentJson() const;
 
     static Application *m_instance;
 
+    Session *m_session = nullptr;
     Settings *m_settings = nullptr;
 
     QNetworkAccessManager *m_networkManager = nullptr;
@@ -86,8 +75,6 @@ private:
     Extractor *m_extractor = nullptr;
 
     Registry::DocsetRegistry *m_docsetRegistry = nullptr;
-
-    WidgetUi::MainWindow *m_mainWindow = nullptr;
 };
 
 } // namespace Core

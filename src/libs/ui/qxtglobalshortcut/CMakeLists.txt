@@ -7,12 +7,13 @@ if(APPLE)
         qxtglobalshortcut_mac.cpp
     )
 elseif(UNIX)
-    find_package(X11)
-    if(X11_FOUND)
+    find_package(X11 QUIET COMPONENTS xcb xcb_keysyms xkbcommon)
+    if(X11_xcb_FOUND AND X11_xcb_keysyms_FOUND AND X11_xkbcommon_FOUND)
         list(APPEND QxtGlobalShortcut_SOURCES
             qxtglobalshortcut_x11.cpp
         )
     else()
+        message(STATUS "Global shortcuts disabled: xcb, xcb-keysyms, or xkbcommon not found")
         list(APPEND QxtGlobalShortcut_SOURCES
             qxtglobalshortcut_noop.cpp
         )
@@ -22,6 +23,7 @@ elseif(WIN32)
         qxtglobalshortcut_win.cpp
     )
 else()
+    message(STATUS "Global shortcuts disabled: unsupported platform")
     list(APPEND QxtGlobalShortcut_SOURCES
         qxtglobalshortcut_noop.cpp
     )
@@ -29,25 +31,14 @@ endif()
 
 add_library(QxtGlobalShortcut STATIC ${QxtGlobalShortcut_SOURCES})
 
-find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Gui REQUIRED)
-target_link_libraries(QxtGlobalShortcut Qt${QT_VERSION_MAJOR}::Gui)
+find_package(Qt6 COMPONENTS Gui REQUIRED)
+target_link_libraries(QxtGlobalShortcut PRIVATE Qt6::Gui)
+
+zeal_attach_qt_pch(QxtGlobalShortcut <QKeySequence>)
 
 if(APPLE)
     find_library(CARBON_LIBRARY Carbon)
-    target_link_libraries(QxtGlobalShortcut ${CARBON_LIBRARY})
-elseif(UNIX AND X11_FOUND)
-    target_link_libraries(QxtGlobalShortcut ${X11_LIBRARIES})
-
-    if(QT_VERSION_MAJOR EQUAL 5)
-        find_package(Qt5 COMPONENTS X11Extras REQUIRED)
-        target_link_libraries(QxtGlobalShortcut Qt5::X11Extras)
-    else()
-        target_link_libraries(QxtGlobalShortcut Qt${QT_VERSION_MAJOR}::GuiPrivate)
-    endif()
-
-    find_package(ECM REQUIRED NO_MODULE)
-    set(CMAKE_MODULE_PATH ${ECM_FIND_MODULE_DIR})
-
-    find_package(XCB COMPONENTS XCB KEYSYMS REQUIRED)
-    target_link_libraries(QxtGlobalShortcut XCB::XCB XCB::KEYSYMS)
+    target_link_libraries(QxtGlobalShortcut PRIVATE ${CARBON_LIBRARY})
+elseif(UNIX AND X11_xcb_FOUND AND X11_xcb_keysyms_FOUND AND X11_xkbcommon_FOUND)
+    target_link_libraries(QxtGlobalShortcut PRIVATE X11::xcb X11::xcb_keysyms X11::xkbcommon)
 endif()

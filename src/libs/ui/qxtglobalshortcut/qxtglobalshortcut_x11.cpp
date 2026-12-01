@@ -34,23 +34,154 @@
 
 #include <QGuiApplication>
 #include <QKeySequence>
+#include <QList>
 #include <QScopedPointer>
-#include <QVector>
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-#include <QX11Info>
-#else
-#include <QtGui/private/qtx11extras_p.h>
-#endif
-
-#include <X11/Xlib.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 namespace {
-constexpr quint32 maskModifiers[] = {
-    0, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK, (XCB_MOD_MASK_2 | XCB_MOD_MASK_LOCK)
-};
+constexpr quint32 maskModifiers[] = {0, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK, (XCB_MOD_MASK_2 | XCB_MOD_MASK_LOCK)};
+
+// XCB sets the high bit of response_type for synthetic (SendEvent) events;
+// mask it off to extract the actual event type.
+constexpr quint8 XcbEventTypeMask = 0x7F;
+
+// Modifiers we care about when matching shortcut activations.
+constexpr quint32 InterestingModifiers = XCB_MOD_MASK_1 | XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_4 | XCB_MOD_MASK_SHIFT;
+
+// X11 keysym encoding boundaries (see <X11/keysymdef.h>).
+constexpr int Latin1KeysymLimit = 0x100;
+constexpr xcb_keysym_t UnicodeKeysymBase = 0x01000000;
+
+namespace X11 {
+xcb_connection_t *connection()
+{
+    auto *iface = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    return iface ? iface->connection() : nullptr;
+}
+
+xcb_window_t rootWindow(xcb_connection_t *xcbConnection)
+{
+    return xcb_setup_roots_iterator(xcb_get_setup(xcbConnection)).data->root;
+}
+
+xcb_keysym_t qtKeyToKeysym(Qt::Key key)
+{
+    if (key >= Qt::Key_F1 && key <= Qt::Key_F35) {
+        return XKB_KEY_F1 + (key - Qt::Key_F1);
+    }
+
+    switch (key) {
+    case Qt::Key_Escape:
+        return XKB_KEY_Escape;
+    case Qt::Key_Tab:
+        return XKB_KEY_Tab;
+    case Qt::Key_Backtab:
+        return XKB_KEY_ISO_Left_Tab;
+    case Qt::Key_Backspace:
+        return XKB_KEY_BackSpace;
+    case Qt::Key_Return:
+        return XKB_KEY_Return;
+    case Qt::Key_Enter:
+        return XKB_KEY_KP_Enter;
+    case Qt::Key_Insert:
+        return XKB_KEY_Insert;
+    case Qt::Key_Delete:
+        return XKB_KEY_Delete;
+    case Qt::Key_Pause:
+        return XKB_KEY_Pause;
+    case Qt::Key_Print:
+        return XKB_KEY_Print;
+    case Qt::Key_ScrollLock:
+        return XKB_KEY_Scroll_Lock;
+    case Qt::Key_Home:
+        return XKB_KEY_Home;
+    case Qt::Key_End:
+        return XKB_KEY_End;
+    case Qt::Key_Left:
+        return XKB_KEY_Left;
+    case Qt::Key_Up:
+        return XKB_KEY_Up;
+    case Qt::Key_Right:
+        return XKB_KEY_Right;
+    case Qt::Key_Down:
+        return XKB_KEY_Down;
+    case Qt::Key_PageUp:
+        return XKB_KEY_Page_Up;
+    case Qt::Key_PageDown:
+        return XKB_KEY_Page_Down;
+    case Qt::Key_Menu:
+        return XKB_KEY_Menu;
+
+    // Browser keys (XF86 vendor extensions).
+    case Qt::Key_Back:
+        return XKB_KEY_XF86Back;
+    case Qt::Key_Forward:
+        return XKB_KEY_XF86Forward;
+    case Qt::Key_Refresh:
+        return XKB_KEY_XF86Refresh;
+    case Qt::Key_Stop:
+        return XKB_KEY_XF86Stop;
+    case Qt::Key_Reload:
+        return XKB_KEY_XF86Reload;
+    case Qt::Key_Search:
+        return XKB_KEY_XF86Search;
+    case Qt::Key_HomePage:
+        return XKB_KEY_XF86HomePage;
+    case Qt::Key_Favorites:
+        return XKB_KEY_XF86Favorites;
+    case Qt::Key_OpenUrl:
+        return XKB_KEY_XF86OpenURL;
+
+    // Multimedia and system keys (XF86 vendor extensions).
+    case Qt::Key_VolumeMute:
+        return XKB_KEY_XF86AudioMute;
+    case Qt::Key_VolumeDown:
+        return XKB_KEY_XF86AudioLowerVolume;
+    case Qt::Key_VolumeUp:
+        return XKB_KEY_XF86AudioRaiseVolume;
+    case Qt::Key_MediaPlay:
+        return XKB_KEY_XF86AudioPlay;
+    case Qt::Key_MediaStop:
+        return XKB_KEY_XF86AudioStop;
+    case Qt::Key_MediaPrevious:
+        return XKB_KEY_XF86AudioPrev;
+    case Qt::Key_MediaNext:
+        return XKB_KEY_XF86AudioNext;
+    case Qt::Key_MediaPause:
+        return XKB_KEY_XF86AudioPause;
+    case Qt::Key_MediaTogglePlayPause:
+        return XKB_KEY_XF86AudioPlay;
+    case Qt::Key_MediaRecord:
+        return XKB_KEY_XF86AudioRecord;
+    case Qt::Key_MonBrightnessDown:
+        return XKB_KEY_XF86MonBrightnessDown;
+    case Qt::Key_MonBrightnessUp:
+        return XKB_KEY_XF86MonBrightnessUp;
+
+    default:
+        // ASCII/Latin-1: legacy keysym == codepoint. Lowercase letters so we
+        // match level-0 of the keymap and avoid spurious Shift inference for
+        // shortcuts like Ctrl+A.
+        if (key < Latin1KeysymLimit) {
+            return xkb_keysym_to_lower(static_cast<xcb_keysym_t>(key));
+        }
+
+        // Non-Latin Unicode codepoint: X11 Unicode keysym encoding.
+        if (static_cast<xcb_keysym_t>(key) < UnicodeKeysymBase) {
+            return static_cast<xcb_keysym_t>(key) | UnicodeKeysymBase;
+        }
+
+        // Unhandled Qt special key (Help, Cancel, modifiers, etc.). Fail
+        // registration rather than passing a special-key encoding through as
+        // a Unicode keysym, which would grab the wrong physical key.
+        return XCB_NO_SYMBOL;
+    }
+}
+} // namespace X11
 } // namespace
 
 bool QxtGlobalShortcutPrivate::isSupported()
@@ -58,34 +189,27 @@ bool QxtGlobalShortcutPrivate::isSupported()
     return QGuiApplication::platformName() == QLatin1String("xcb");
 }
 
-bool QxtGlobalShortcutPrivate::nativeEventFilter(const QByteArray &eventType,
-                                                 void *message, NativeEventFilterResult *result)
+bool QxtGlobalShortcutPrivate::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
 {
     Q_UNUSED(result)
-    if (eventType != "xcb_generic_event_t")
+    if (eventType != "xcb_generic_event_t") {
         return false;
+    }
 
     auto event = static_cast<xcb_generic_event_t *>(message);
-    if ((event->response_type & ~0x80) != XCB_KEY_PRESS)
+    if ((event->response_type & XcbEventTypeMask) != XCB_KEY_PRESS) {
         return false;
+    }
 
     auto keyPressEvent = static_cast<xcb_key_press_event_t *>(message);
 
     // Avoid keyboard freeze
-    xcb_connection_t *xcbConnection = QX11Info::connection();
+    xcb_connection_t *xcbConnection = X11::connection();
     xcb_allow_events(xcbConnection, XCB_ALLOW_REPLAY_KEYBOARD, keyPressEvent->time);
     xcb_flush(xcbConnection);
 
-    unsigned int keycode = keyPressEvent->detail;
-    unsigned int keystate = 0;
-    if (keyPressEvent->state & XCB_MOD_MASK_1)
-        keystate |= XCB_MOD_MASK_1;
-    if (keyPressEvent->state & XCB_MOD_MASK_CONTROL)
-        keystate |= XCB_MOD_MASK_CONTROL;
-    if (keyPressEvent->state & XCB_MOD_MASK_4)
-        keystate |= XCB_MOD_MASK_4;
-    if (keyPressEvent->state & XCB_MOD_MASK_SHIFT)
-        keystate |= XCB_MOD_MASK_SHIFT;
+    const unsigned int keycode = keyPressEvent->detail;
+    const unsigned int keystate = keyPressEvent->state & InterestingModifiers;
 
     return activateShortcut(keycode, keystate);
 }
@@ -93,33 +217,63 @@ bool QxtGlobalShortcutPrivate::nativeEventFilter(const QByteArray &eventType,
 quint32 QxtGlobalShortcutPrivate::nativeModifiers(Qt::KeyboardModifiers modifiers)
 {
     quint32 native = 0;
-    if (modifiers & Qt::ShiftModifier)
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
         native |= XCB_MOD_MASK_SHIFT;
-    if (modifiers & Qt::ControlModifier)
+    }
+    if (modifiers.testFlag(Qt::ControlModifier)) {
         native |= XCB_MOD_MASK_CONTROL;
-    if (modifiers & Qt::AltModifier)
+    }
+    if (modifiers.testFlag(Qt::AltModifier)) {
         native |= XCB_MOD_MASK_1;
-    if (modifiers & Qt::MetaModifier)
+    }
+    if (modifiers.testFlag(Qt::MetaModifier)) {
         native |= XCB_MOD_MASK_4;
+    }
 
     return native;
 }
 
-quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
+quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key, quint32 &extraNativeMods)
 {
+    extraNativeMods = 0;
     quint32 native = 0;
 
-    KeySym keysym = XStringToKeysym(QKeySequence(key).toString().toLatin1().data());
-    if (keysym == XCB_NO_SYMBOL)
-        keysym = static_cast<ushort>(key);
+    const xcb_keysym_t keysym = X11::qtKeyToKeysym(key);
+    if (keysym == XCB_NO_SYMBOL) {
+        return 0;
+    }
 
-    xcb_key_symbols_t *xcbKeySymbols = xcb_key_symbols_alloc(QX11Info::connection());
+    xcb_connection_t *xcbConnection = X11::connection();
+    if (xcbConnection == nullptr) {
+        return 0;
+    }
+
+    xcb_key_symbols_t *xcbKeySymbols = xcb_key_symbols_alloc(xcbConnection);
+    if (xcbKeySymbols == nullptr) {
+        return 0;
+    }
 
     QScopedPointer<xcb_keycode_t, QScopedPointerPodDeleter> keycodes(
-                xcb_key_symbols_get_keycode(xcbKeySymbols, keysym));
+        xcb_key_symbols_get_keycode(xcbKeySymbols, keysym));
 
-    if (!keycodes.isNull())
+    // Silently returns 0 on failure; registration will fail downstream.
+    if (!keycodes.isNull()) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access): xcb returns a null-terminated
+        // array; non-null guarantees [0] is valid.
         native = keycodes.data()[0]; // Use the first keycode
+
+        // Check if Shift is needed to produce this keysym.
+        // If the keysym at group 0, level 0 (no modifiers) differs from
+        // our target, but group 0, level 1 (Shift) matches, then Shift
+        // is an implicit modifier.
+        xcb_keysym_t unshifted = xcb_key_symbols_get_keysym(xcbKeySymbols, native, 0);
+        if (unshifted != keysym) {
+            xcb_keysym_t shifted = xcb_key_symbols_get_keysym(xcbKeySymbols, native, 1);
+            if (shifted == keysym) {
+                extraNativeMods |= XCB_MOD_MASK_SHIFT;
+            }
+        }
+    }
 
     xcb_key_symbols_free(xcbKeySymbols);
 
@@ -128,40 +282,62 @@ quint32 QxtGlobalShortcutPrivate::nativeKeycode(Qt::Key key)
 
 bool QxtGlobalShortcutPrivate::registerShortcut(quint32 nativeKey, quint32 nativeMods)
 {
-    xcb_connection_t *xcbConnection = QX11Info::connection();
+    if (nativeKey == 0) {
+        return false;
+    }
+
+    xcb_connection_t *xcbConnection = X11::connection();
+    if (xcbConnection == nullptr) {
+        return false;
+    }
 
     QList<xcb_void_cookie_t> xcbCookies;
     for (quint32 maskMods : maskModifiers) {
-        xcbCookies << xcb_grab_key_checked(xcbConnection, 1, QX11Info::appRootWindow(),
-                                           nativeMods | maskMods, nativeKey,
-                                           XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+        xcbCookies << xcb_grab_key_checked(xcbConnection,
+                                           1,
+                                           X11::rootWindow(xcbConnection),
+                                           nativeMods | maskMods,
+                                           nativeKey,
+                                           XCB_GRAB_MODE_ASYNC,
+                                           XCB_GRAB_MODE_ASYNC);
     }
 
     bool failed = false;
     for (xcb_void_cookie_t cookie : std::as_const(xcbCookies)) {
         QScopedPointer<xcb_generic_error_t, QScopedPointerPodDeleter> error(xcb_request_check(xcbConnection, cookie));
-        failed = !error.isNull();
+        failed |= !error.isNull();
     }
 
-    if (failed)
+    if (failed) {
         unregisterShortcut(nativeKey, nativeMods);
+    }
 
     return !failed;
 }
 
 bool QxtGlobalShortcutPrivate::unregisterShortcut(quint32 nativeKey, quint32 nativeMods)
 {
-    xcb_connection_t *xcbConnection = QX11Info::connection();
+    if (nativeKey == 0) {
+        return false;
+    }
+
+    xcb_connection_t *xcbConnection = X11::connection();
+    if (xcbConnection == nullptr) {
+        return false;
+    }
 
     QList<xcb_void_cookie_t> xcbCookies;
     for (quint32 maskMods : maskModifiers) {
-        xcb_ungrab_key(xcbConnection, nativeKey, QX11Info::appRootWindow(), nativeMods | maskMods);
+        xcbCookies << xcb_ungrab_key_checked(xcbConnection,
+                                             nativeKey,
+                                             X11::rootWindow(xcbConnection),
+                                             nativeMods | maskMods);
     }
 
     bool failed = false;
-    for (xcb_void_cookie_t cookie : xcbCookies) {
+    for (xcb_void_cookie_t cookie : std::as_const(xcbCookies)) {
         QScopedPointer<xcb_generic_error_t, QScopedPointerPodDeleter> error(xcb_request_check(xcbConnection, cookie));
-        failed = !error.isNull();
+        failed |= !error.isNull();
     }
 
     return !failed;

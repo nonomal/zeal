@@ -4,9 +4,10 @@
 
 #include "searchquery.h"
 
+#include <algorithm>
 #include <utility>
 
-using namespace Zeal::Registry;
+namespace Zeal::Registry {
 
 namespace {
 const char prefixSeparator = ':';
@@ -21,12 +22,13 @@ SearchQuery::SearchQuery(QString query, const QStringList &keywords)
 
 SearchQuery SearchQuery::fromString(const QString &str)
 {
-    const int sepAt = str.indexOf(prefixSeparator);
-    const int next = sepAt + 1;
+    const qsizetype sepAt = str.indexOf(prefixSeparator);
+    const qsizetype next = sepAt + 1;
 
     QString query;
     QStringList keywords;
-    if (sepAt > 0 && (next >= str.size() || str.at(next) != prefixSeparator)) {
+    const QStringView rest = QStringView{str}.mid(next);
+    if (sepAt > 0 && (!rest.startsWith(u':') || rest.startsWith(u"::"))) {
         query = str.mid(next).trimmed();
 
         const QString keywordStr = str.left(sepAt).trimmed();
@@ -35,7 +37,7 @@ SearchQuery SearchQuery::fromString(const QString &str)
         query = str.trimmed();
     }
 
-    return SearchQuery(query, keywords);
+    return SearchQuery(std::move(query), keywords);
 }
 
 QString SearchQuery::toString() const
@@ -59,10 +61,12 @@ QStringList SearchQuery::keywords() const
 
 void SearchQuery::setKeywords(const QStringList &list)
 {
-    if (list.isEmpty())
-        return;
-
     m_keywords = list;
+    if (list.isEmpty()) {
+        m_keywordPrefix.clear();
+        return;
+    }
+
     m_keywordPrefix = list.join(keywordSeparator) + prefixSeparator;
 }
 
@@ -73,18 +77,14 @@ bool SearchQuery::hasKeywords() const
 
 bool SearchQuery::hasKeywords(const QStringList &keywords) const
 {
-    for (const QString &keyword : keywords) {
-        if (m_keywords.contains(keyword, Qt::CaseInsensitive)) {
-            return true;
-        }
-    }
-
-    return false;
+    return std::ranges::any_of(keywords, [this](const QString &keyword) {
+        return m_keywords.contains(keyword, Qt::CaseInsensitive);
+    });
 }
 
 int SearchQuery::keywordPrefixSize() const
 {
-    return m_keywordPrefix.size();
+    return static_cast<int>(m_keywordPrefix.size());
 }
 
 QString SearchQuery::query() const
@@ -97,6 +97,8 @@ void SearchQuery::setQuery(const QString &str)
     m_query = str;
 }
 
+} // namespace Zeal::Registry
+
 QDataStream &operator<<(QDataStream &out, const Zeal::Registry::SearchQuery &query)
 {
     out << query.toString();
@@ -107,6 +109,6 @@ QDataStream &operator>>(QDataStream &in, Zeal::Registry::SearchQuery &query)
 {
     QString str;
     in >> str;
-    query = SearchQuery::fromString(str);
+    query = Zeal::Registry::SearchQuery::fromString(str);
     return in;
 }

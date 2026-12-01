@@ -6,9 +6,20 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  QT_VERSION: "6.11.3"
+  QT_MODULES: >-
+    qtpositioning
+    qttasktree
+    qtwebchannel
+    qtwebengine
 
 jobs:
   build-ubuntu:
@@ -18,38 +29,28 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {
-              name: "Ubuntu 22.04 / Qt 5",
-              os: ubuntu-22.04,
-              qt_packages: "libqt5x11extras5-dev qtwebengine5-dev",
-              configurePreset: "ninja-multi",
-              buildPreset: "ninja-multi-release"
-            }
-          - {
-              name: "Ubuntu 22.04 / Qt 5 / Portable",
-              os: ubuntu-22.04,
-              qt_packages: "libqt5x11extras5-dev qtwebengine5-dev",
-              configurePreset: "ninja-multi-portable",
-              buildPreset: "ninja-multi-portable-release"
-            }
-          - {
-              name: "Ubuntu 22.04 / Qt 6",
-              os: ubuntu-22.04,
-              qt_packages: "libgl1-mesa-dev libqt6opengl6-dev qt6-base-private-dev qt6-webengine-dev qt6-webengine-dev-tools",
-              configurePreset: "ninja-multi",
-              buildPreset: "ninja-multi-release"
-            }
-          - {
-              name: "Ubuntu 22.04 / Qt 6 / Portable",
-              os: ubuntu-22.04,
-              qt_packages: "libgl1-mesa-dev libqt6opengl6-dev qt6-base-private-dev qt6-webengine-dev qt6-webengine-dev-tools",
-              configurePreset: "ninja-multi-portable",
-              buildPreset: "ninja-multi-portable-release"
-            }
+          - name: Ubuntu 24.04
+            os: ubuntu-24.04
+            qt_packages: >-
+              libgl-dev
+              libqt6opengl6-dev
+              libqt6svg6-dev
+              qt6-webengine-dev
+            configurePreset: release
+            buildPreset: release
+          - name: Ubuntu 24.04 ARM64
+            os: ubuntu-24.04-arm
+            qt_packages: >-
+              libgl-dev
+              libqt6opengl6-dev
+              libqt6svg6-dev
+              qt6-webengine-dev
+            configurePreset: release
+            buildPreset: release
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -63,6 +64,7 @@ jobs:
             libsqlite3-dev \
             libvulkan-dev \
             libxcb-keysyms1-dev \
+            libxkbcommon-dev \
             ninja-build \
             ${{ matrix.config.qt_packages }}
 
@@ -79,72 +81,72 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {
-              name: "Windows Server 2019 / Qt 5",
-              os: windows-2019,
-              qt_modules: "qtwebengine",
-              qt_version: "5.15.2",
-              configurePreset: "ninja-multi-vcpkg",
-              buildPreset: "ninja-multi-vcpkg-release",
-              publishArtifacts: false
-            }
-          - {
-              name: "Windows Server 2019 / Qt 5 / Portable",
-              os: windows-2019,
-              qt_modules: "qtwebengine",
-              qt_version: "5.15.2",
-              configurePreset: ninja-multi-vcpkg-portable,
-              buildPreset: ninja-multi-vcpkg-portable-release,
-              publishArtifacts: false
-            }
-          - {
-              name: "Windows Server 2022 / Qt 6",
-              os: windows-2022,
-              qt_modules: "qtwebengine qtwebchannel qtpositioning",
-              qt_version: "6.7.3",
-              configurePreset: ninja-multi-vcpkg,
-              buildPreset: ninja-multi-vcpkg-release,
-              publishArtifacts: true
-            }
-          - {
-              name: "Windows Server 2022 / Qt 6 / Portable",
-              os: windows-2022,
-              qt_modules: "qtwebengine qtwebchannel qtpositioning",
-              qt_version: "6.7.3",
-              configurePreset: ninja-multi-vcpkg-portable,
-              buildPreset: ninja-multi-vcpkg-portable-release,
-              publishArtifacts: true
-            }
+          - name: Windows Server 2022
+            os: windows-2022
+            configurePreset: release
+            buildPreset: release
+            publishArtifacts: true
+          - name: Windows Server 2022 Portable
+            os: windows-2022
+            configurePreset: release-portable
+            buildPreset: release-portable
+            publishArtifacts: true
+          - name: Windows 11 ARM64
+            os: windows-11-arm
+            configurePreset: release
+            buildPreset: release
+            publishArtifacts: true
+          - name: Windows 11 ARM64 Portable
+            os: windows-11-arm
+            configurePreset: release-portable
+            buildPreset: release-portable
+            publishArtifacts: true
 
     env:
-      VCPKG_DEFAULT_TRIPLET: x64-windows-release
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Detect compiler version
+        id: compiler-version
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+              $msvc = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" `
+                  -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+              "version=$($msvc.Name)" >> $env:GITHUB_OUTPUT
+          } else {
+              "version=n/a" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.vcpkg-cache
+          key: vcpkg-${{ matrix.config.os }}-${{ matrix.config.buildPreset }}-${{ steps.compiler-version.outputs.version }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.config.os }}-${{ matrix.config.buildPreset }}-${{ steps.compiler-version.outputs.version }}-
 
       - name: Prepare vcpkg
         uses: lukka/run-vcpkg@v11
         with:
-          vcpkgDirectory: ${{ runner.workspace }}/vcpkg
-          vcpkgGitCommitId: 01f602195983451bc83e72f4214af2cbc495aa94 # 2024.05.24
+          vcpkgDirectory: ${{ github.workspace }}/.vcpkg
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: trollixx/setup-qt@v1
         with:
-          arch: win64_msvc2019_64
-          modules: ${{ matrix.config.qt_modules }}
-          version: ${{ matrix.config.qt_version }}
-          cache: true
-          extra: --external 7z
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
 
       - name: Configure & Build
         uses: lukka/run-cmake@v10
         with:
           configurePreset: ${{ matrix.config.configurePreset }}
           buildPreset: ${{ matrix.config.buildPreset }}
+          configurePresetAdditionalArgs: "['-DVCPKG_INSTALL_OPTIONS=--x-abi-tools-use-exact-versions']"
 
       - name: Retrieve Application Version
         run: |
@@ -152,60 +154,144 @@ jobs:
           Write-Output "Zeal Version: $zeal_version"
           "ZEAL_VERSION=$zeal_version" >> $env:GITHUB_ENV
 
+      - name: Install WiX
+        if: matrix.config.publishArtifacts && matrix.config.configurePreset == 'release'
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.UI.wixext/5.0.2
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+
       - name: Package
         if: matrix.config.publishArtifacts
-        run: cmake --build build --preset ${{ matrix.config.buildPreset }} --target package
-        env:
-          CODESIGN_CERTIFICATE_BASE64: ${{ secrets.CODESIGN_CERTIFICATE_BASE64 }}
-          CODESIGN_PASSWORD: ${{ secrets.CODESIGN_PASSWORD }}
+        run: cmake --build --preset ${{ matrix.config.buildPreset }} --target package
+
+      - name: Test MSI
+        if: matrix.config.publishArtifacts && matrix.config.configurePreset == 'release'
+        shell: pwsh
+        run: pwsh -NoProfile -File pkg/wix/tools/test-msi.ps1 -Install
 
       - name: Upload ZIP Artifacts
         if: matrix.config.publishArtifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: zeal-${{ env.ZEAL_VERSION }}${{ matrix.config.configurePreset == 'ninja-multi-vcpkg-portable' &&  '-portable' || '' }}-windows-x64.zip
-          path: |
-            build/${{ matrix.config.configurePreset }}/zeal-*.zip
-            build/${{ matrix.config.configurePreset }}/zeal-*.zip.sha256
+          path: build/${{ matrix.config.configurePreset }}/zeal-*.zip
+          archive: false
 
       - name: Upload MSI Artifacts
-        if: matrix.config.publishArtifacts && matrix.config.configurePreset == 'ninja-multi-vcpkg'
-        uses: actions/upload-artifact@v4
+        if: matrix.config.publishArtifacts && matrix.config.configurePreset == 'release'
+        uses: actions/upload-artifact@v7
         with:
-          name: zeal-${{ env.ZEAL_VERSION }}-windows-x64.msi
-          path: |
-            build/${{ matrix.config.configurePreset }}/zeal-*.msi
-            build/${{ matrix.config.configurePreset }}/zeal-*.msi.sha256
+          path: build/${{ matrix.config.configurePreset }}/zeal-*.msi
+          archive: false
 
-  build-appimage:
-    name: AppImage
-    runs-on: ubuntu-22.04
+  build-macos:
+    name: ${{ matrix.config.name }}
+    runs-on: ${{ matrix.config.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: macOS 15 ARM64
+            os: macos-15
+            configurePreset: release
+            buildPreset: release
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Build AppImage
-        uses: ./.github/workflows/appimage/
+      - name: Install Dependencies
+        run: brew install cpp-httplib libarchive tomlplusplus
+
+      - name: Install Qt
+        uses: trollixx/setup-qt@v1
         with:
-          recipe: pkg/appimage/appimage-amd64.yaml
-          apt_dependencies: >-
-            build-essential
-            cmake extra-cmake-modules
-            libappindicator-dev
-            libarchive-dev
-            libqt5x11extras5-dev
-            libsqlite3-dev
-            libxcb-keysyms1-dev
-            ninja-build
-            qtbase5-dev
-            qtwebengine5-dev
-            appstream
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
+
+      - name: Configure & Build
+        uses: lukka/run-cmake@v10
+        with:
+          configurePreset: ${{ matrix.config.configurePreset }}
+          buildPreset: ${{ matrix.config.buildPreset }}
+
+  build-appimage:
+    name: AppImage
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get -y -qq update
+          sudo apt-get -y -qq --no-install-recommends install \
+            appstream \
+            cmake \
+            extra-cmake-modules \
+            libarchive-dev \
+            libfuse2t64 \
+            libgl-dev \
+            libqt6opengl6-dev \
+            libqt6svg6-dev \
+            libsqlite3-dev \
+            libvulkan-dev \
+            libxcb-keysyms1-dev \
+            libxkbcommon-dev \
+            ninja-build \
+            qt6-wayland \
+            qt6-webengine-dev
+
+      - name: Install linuxdeploy
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+
+      - name: Retrieve Application Version
+        run: |
+          zeal_version=$(<build/zeal_version)
+          echo "Zeal Version: ${zeal_version}"
+          echo "ZEAL_VERSION=${zeal_version}" >> $GITHUB_ENV
+
+      - name: Prepare AppDir
+        run: DESTDIR=${{ github.workspace }}/AppDir cmake --install build
+
+      - name: Validate AppStream Metadata
+        run: appstreamcli validate AppDir/usr/share/metainfo/org.zealdocs.zeal.appdata.xml
+
+      - name: Set Up AppRun Hooks
+        run: |
+          mkdir -p AppDir/apprun-hooks
+          echo 'export QTWEBENGINE_DISABLE_SANDBOX=1' > AppDir/apprun-hooks/qtwebengine.sh
+
+      - name: Build AppImage
+        run: |
+          export QMAKE=$(which qmake6)
+          export OUTPUT=Zeal-${{ env.ZEAL_VERSION }}-x86_64.AppImage
+          export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
+          # Only the waylandcompositor deployer copies the wayland-* client plugin directories.
+          export EXTRA_QT_MODULES=waylandcompositor
+          # Qt loads libssl from the host at runtime, so a bundled libcrypto would mismatch it.
+          # The Qt plugin ignores this variable, hence the removal before the final pass.
+          export LINUXDEPLOY_EXCLUDED_LIBRARIES="libssl.so*;libcrypto.so*"
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt
+          rm -f AppDir/usr/lib/libssl.so* AppDir/usr/lib/libcrypto.so*
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir --output appimage
 
       - name: Upload AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: zeal-dev-x86_64.AppImage # TODO: Provide real version.
-          path: zeal-*.AppImage
+          path: Zeal-${{ env.ZEAL_VERSION }}-x86_64.AppImage
+          archive: false

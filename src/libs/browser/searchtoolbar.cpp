@@ -3,78 +3,82 @@
 
 #include "searchtoolbar.h"
 
+#include <ui/widgets/iconhelper.h>
+
 #include <QAction>
-#include <QApplication>
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
-#include <QStyle>
 #include <QToolButton>
 #include <QWebEnginePage>
 #include <QWebEngineView>
 
-using namespace Zeal::Browser;
+namespace Zeal::Browser {
 
 SearchToolBar::SearchToolBar(QWebEngineView *webView, QWidget *parent)
     : QWidget(parent)
     , m_webView(webView)
 {
-    auto layout = new QHBoxLayout(this);
+    // An empty stylesheet wraps the widget in QStyleSheetStyle, which properly
+    // re-polishes on dynamic color scheme changes.
+    setStyleSheet(QStringLiteral("SearchToolBar {}"));
+
+    auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(4);
 
     m_lineEdit = new QLineEdit();
     m_lineEdit->installEventFilter(this);
-    m_lineEdit->setPlaceholderText(tr("Find in page"));
     m_lineEdit->setMaximumWidth(200);
+    m_lineEdit->setPlaceholderText(tr("Find in page"));
     connect(m_lineEdit, &QLineEdit::textChanged, this, &SearchToolBar::findNext);
-    connect(m_lineEdit, &QLineEdit::textChanged, this, &SearchToolBar::updateHighlight);
     layout->addWidget(m_lineEdit);
 
     m_findPreviousButton = new QToolButton();
     m_findPreviousButton->setAutoRaise(true);
-    m_findPreviousButton->setIcon(qApp->style()->standardIcon(QStyle::SP_ArrowBack));
+    m_findPreviousButton->setIcon(WidgetUi::IconHelper::fromTheme(QStringLiteral("go-previous"),
+                                                                  QStringLiteral(":/icons/tabler/arrow-left.svg")));
     m_findPreviousButton->setToolTip(tr("Previous result"));
     connect(m_findPreviousButton, &QToolButton::clicked, this, &SearchToolBar::findPrevious);
     layout->addWidget(m_findPreviousButton);
 
     // A workaround for QAbstractButton lacking support for multiple shortcuts.
-    auto action = new QAction(m_findPreviousButton);
+    auto *action = new QAction(m_findPreviousButton);
     action->setShortcuts(QKeySequence::FindPrevious);
-    connect(action, &QAction::triggered, this, [this]() { m_findPreviousButton->animateClick(); });
+    connect(action, &QAction::triggered, this, [this]() {
+        m_findPreviousButton->animateClick();
+    });
     addAction(action);
 
     m_findNextButton = new QToolButton();
     m_findNextButton->setAutoRaise(true);
-    m_findNextButton->setIcon(qApp->style()->standardIcon(QStyle::SP_ArrowForward));
+    m_findNextButton->setIcon(
+        WidgetUi::IconHelper::fromTheme(QStringLiteral("go-next"), QStringLiteral(":/icons/tabler/arrow-right.svg")));
     m_findNextButton->setToolTip(tr("Next result"));
     connect(m_findNextButton, &QToolButton::clicked, this, &SearchToolBar::findNext);
     layout->addWidget(m_findNextButton);
 
     action = new QAction(m_findNextButton);
     action->setShortcuts(QKeySequence::FindNext);
-    connect(action, &QAction::triggered, this, [this]() { m_findNextButton->animateClick(); });
+    connect(action, &QAction::triggered, this, [this]() {
+        m_findNextButton->animateClick();
+    });
     addAction(action);
-
-    m_highlightAllButton = new QToolButton();
-    m_highlightAllButton->setAutoRaise(true);
-    m_highlightAllButton->setCheckable(true);
-    m_highlightAllButton->setText(tr("High&light All"));
-    connect(m_highlightAllButton, &QToolButton::toggled, this, &SearchToolBar::updateHighlight);
-    layout->addWidget(m_highlightAllButton);
 
     m_matchCaseButton = new QToolButton();
     m_matchCaseButton->setAutoRaise(true);
     m_matchCaseButton->setCheckable(true);
     m_matchCaseButton->setText(tr("Mat&ch Case"));
-    connect(m_matchCaseButton, &QToolButton::toggled, this, &SearchToolBar::updateHighlight);
+    connect(m_matchCaseButton, &QToolButton::toggled, this, &SearchToolBar::findNext);
     layout->addWidget(m_matchCaseButton);
 
     layout->addStretch();
 
-    auto closeButton = new QToolButton();
+    auto *closeButton = new QToolButton();
     closeButton->setAutoRaise(true);
-    closeButton->setIcon(qApp->style()->standardIcon(QStyle::SP_TitleBarCloseButton));
+    closeButton->setIcon(
+        WidgetUi::IconHelper::fromTheme(QStringLiteral("window-close"), QStringLiteral(":/icons/tabler/x.svg")));
     closeButton->setToolTip(tr("Close find bar"));
     connect(closeButton, &QToolButton::clicked, this, &QWidget::hide);
     layout->addWidget(closeButton);
@@ -101,14 +105,12 @@ void SearchToolBar::activate()
 bool SearchToolBar::eventFilter(QObject *object, QEvent *event)
 {
     if (object == m_lineEdit && event->type() == QEvent::KeyPress) {
-        auto keyEvent = static_cast<QKeyEvent *>(event);
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
 
         switch (keyEvent->key()) {
         case Qt::Key_Enter:
         case Qt::Key_Return:
-            if (keyEvent->modifiers().testFlag(Qt::ControlModifier)) {
-                m_highlightAllButton->toggle();
-            } else if (keyEvent->modifiers().testFlag(Qt::ShiftModifier)) {
+            if (keyEvent->modifiers().testFlag(Qt::ShiftModifier)) {
                 findPrevious();
             } else {
                 findNext();
@@ -177,13 +179,4 @@ void SearchToolBar::hideHighlight()
     m_webView->findText(QString());
 }
 
-void SearchToolBar::updateHighlight()
-{
-    hideHighlight();
-
-    if (m_highlightAllButton->isChecked()) {
-        QWebEnginePage::FindFlags ff;
-        ff.setFlag(QWebEnginePage::FindCaseSensitively, m_matchCaseButton->isChecked());
-        m_webView->findText(m_lineEdit->text(), ff);
-    }
-}
+} // namespace Zeal::Browser

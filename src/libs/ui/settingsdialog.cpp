@@ -5,28 +5,28 @@
 #include "settingsdialog.h"
 #include "ui_settingsdialog.h"
 
-#include <qxtglobalshortcut/qxtglobalshortcut.h>
-
 #include <browser/settings.h>
+#include <browser/webview.h>
 #include <core/application.h>
 #include <core/settings.h>
+#include <qxtglobalshortcut/qxtglobalshortcut.h>
 
 #include <QDir>
 #include <QFileDialog>
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 
-using namespace Zeal;
-using namespace Zeal::WidgetUi;
+#include <array>
+
+namespace Zeal::WidgetUi {
 
 namespace {
 // QFontDatabase::standardSizes() lacks some sizes, like 13, which QtWK uses by default.
-constexpr int AvailableFontSizes[] = {9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
-                                      20, 22, 24, 26, 28, 30, 32, 34, 36,
-                                      40, 44, 48, 56, 64, 72};
-constexpr QWebEngineSettings::FontFamily BasicFontFamilies[] = {QWebEngineSettings::SerifFont,
-                                                                QWebEngineSettings::SansSerifFont,
-                                                                QWebEngineSettings::FixedFont};
+constexpr std::array AvailableFontSizes = {9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24,
+                                           26, 28, 30, 32, 34, 36, 40, 44, 48, 56, 64, 72};
+constexpr std::array BasicFontFamilies = {QWebEngineSettings::SerifFont,
+                                          QWebEngineSettings::SansSerifFont,
+                                          QWebEngineSettings::FixedFont};
 } // namespace
 
 SettingsDialog::SettingsDialog(QWidget *parent)
@@ -34,15 +34,32 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     , ui(new Ui::SettingsDialog())
 {
     ui->setupUi(this);
-    setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     // Setup signals & slots
     connect(ui->buttonBox, &QDialogButtonBox::accepted, this, &SettingsDialog::saveSettings);
     connect(ui->buttonBox, &QDialogButtonBox::rejected, this, &SettingsDialog::loadSettings);
     connect(ui->buttonBox, &QDialogButtonBox::clicked, this, [this](QAbstractButton *button) {
-        if (button == ui->buttonBox->button(QDialogButtonBox::Apply))
+        if (button == ui->buttonBox->button(QDialogButtonBox::Apply)) {
             saveSettings();
+        }
     });
+
+    // System tray
+    using TrayIconStyle = Core::Settings::TrayIconStyle;
+    ui->trayIconStyleComboBox->addItem(tr("Automatic"), QVariant::fromValue(TrayIconStyle::Automatic));
+    ui->trayIconStyleComboBox->addItem(tr("Colorful"), QVariant::fromValue(TrayIconStyle::Colorful));
+    ui->trayIconStyleComboBox->addItem(tr("Monochrome Light"), QVariant::fromValue(TrayIconStyle::MonochromeLight));
+    ui->trayIconStyleComboBox->addItem(tr("Monochrome Dark"), QVariant::fromValue(TrayIconStyle::MonochromeDark));
+    ui->trayIconStyleComboBox->setToolTip(
+        tr("Automatic lets the desktop tint a monochrome icon to match the panel. Choose a fixed style if the icon is "
+           "hard to see."));
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    // The platform dictates the icon: a template image on macOS, the full-color
+    // window icon on Windows.
+    ui->trayIconStyleLabel->hide();
+    ui->trayIconStyleComboBox->hide();
+#endif
 
     // Fonts
     ui->defaultFontComboBox->addItem(tr("Serif"), QStringLiteral("serif"));
@@ -50,11 +67,30 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     ui->defaultFontComboBox->addItem(tr("Monospace"), QStringLiteral("monospace"));
 
     ui->minFontSizeComboBox->addItem(tr("None"), 0);
-    for (int fontSize : AvailableFontSizes) {
+    for (const int fontSize : AvailableFontSizes) {
         ui->fontSizeComboBox->addItem(QString::number(fontSize), fontSize);
         ui->fixedFontSizeComboBox->addItem(QString::number(fontSize), fontSize);
         ui->minFontSizeComboBox->addItem(QString::number(fontSize), fontSize);
     }
+
+    for (const int percentage : Browser::WebView::availableZoomLevels()) {
+        ui->defaultZoomComboBox->addItem(QStringLiteral("%1%").arg(percentage), percentage);
+    }
+
+    // Rendering
+    using RenderingBackend = Core::Settings::RenderingBackend;
+    ui->renderingBackendComboBox->addItem(tr("Automatic"), QVariant::fromValue(RenderingBackend::Automatic));
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    // Elsewhere Qt already defaults to OpenGL, so the option would be a no-op.
+    ui->renderingBackendComboBox->addItem(tr("OpenGL"), QVariant::fromValue(RenderingBackend::OpenGL));
+    ui->renderingBackendComboBox->setToolTip(
+        tr("Automatic uses the platform's hardware acceleration. Try OpenGL if pages come up blank or garbled, and "
+           "Software if that does not help."));
+#else
+    ui->renderingBackendComboBox->setToolTip(
+        tr("Automatic uses the platform's hardware acceleration. Try Software if pages come up blank or garbled."));
+#endif
+    ui->renderingBackendComboBox->addItem(tr("Software"), QVariant::fromValue(RenderingBackend::Software));
 
     // Fix tab order.
     setTabOrder(ui->defaultFontComboBox, ui->fontSizeComboBox);
@@ -68,48 +104,48 @@ SettingsDialog::SettingsDialog(QWidget *parent)
 
     QWebEngineSettings *webSettings = Browser::Settings::defaultProfile()->settings();
 
-    // Avoid casting in each connect.
-    auto currentIndexChangedSignal
-            = static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged);
-
-    auto syncStandardFont = [this, webSettings](QWebEngineSettings::FontFamily fontFamily,
-            const QFont &font) {
+    auto syncStandardFont = [this, webSettings](QWebEngineSettings::FontFamily fontFamily, const QFont &font) {
         const int index = ui->defaultFontComboBox->currentIndex();
-        if (BasicFontFamilies[index] == fontFamily) {
+        if (BasicFontFamilies.at(index) == fontFamily) {
             webSettings->setFontFamily(QWebEngineSettings::StandardFont, font.family());
         }
     };
 
-    connect(ui->defaultFontComboBox, currentIndexChangedSignal,
-            this, [webSettings](int index) {
-        const QString fontFamily = webSettings->fontFamily(BasicFontFamilies[index]);
+    connect(ui->defaultFontComboBox, &QComboBox::currentIndexChanged, this, [webSettings](int index) {
+        const QString fontFamily = webSettings->fontFamily(BasicFontFamilies.at(index));
         webSettings->setFontFamily(QWebEngineSettings::StandardFont, fontFamily);
     });
 
-    connect(ui->serifFontComboBox, &QFontComboBox::currentFontChanged,
-            this, [webSettings, syncStandardFont](const QFont &font) {
+    connect(ui->serifFontComboBox,
+            &QFontComboBox::currentFontChanged,
+            this,
+            [webSettings, syncStandardFont](const QFont &font) {
         webSettings->setFontFamily(QWebEngineSettings::SerifFont, font.family());
         syncStandardFont(QWebEngineSettings::SerifFont, font);
     });
-    connect(ui->sansSerifFontComboBox, &QFontComboBox::currentFontChanged,
-            this, [webSettings, syncStandardFont](const QFont &font) {
+    connect(ui->sansSerifFontComboBox,
+            &QFontComboBox::currentFontChanged,
+            this,
+            [webSettings, syncStandardFont](const QFont &font) {
         webSettings->setFontFamily(QWebEngineSettings::SansSerifFont, font.family());
         syncStandardFont(QWebEngineSettings::SansSerifFont, font);
     });
-    connect(ui->fixedFontComboBox, &QFontComboBox::currentFontChanged,
-            this, [webSettings, syncStandardFont](const QFont &font) {
+    connect(ui->fixedFontComboBox,
+            &QFontComboBox::currentFontChanged,
+            this,
+            [webSettings, syncStandardFont](const QFont &font) {
         webSettings->setFontFamily(QWebEngineSettings::FixedFont, font.family());
         syncStandardFont(QWebEngineSettings::FixedFont, font);
     });
 
-    connect(ui->fontSizeComboBox, currentIndexChangedSignal, this, [webSettings](int index) {
-        webSettings->setFontSize(QWebEngineSettings::DefaultFontSize, AvailableFontSizes[index]);
+    connect(ui->fontSizeComboBox, &QComboBox::currentIndexChanged, this, [webSettings](int index) {
+        webSettings->setFontSize(QWebEngineSettings::DefaultFontSize, AvailableFontSizes.at(index));
     });
-    connect(ui->fixedFontSizeComboBox, currentIndexChangedSignal, this, [webSettings](int index) {
-        webSettings->setFontSize(QWebEngineSettings::DefaultFixedFontSize, AvailableFontSizes[index]);
+    connect(ui->fixedFontSizeComboBox, &QComboBox::currentIndexChanged, this, [webSettings](int index) {
+        webSettings->setFontSize(QWebEngineSettings::DefaultFixedFontSize, AvailableFontSizes.at(index));
     });
-    connect(ui->minFontSizeComboBox, currentIndexChangedSignal, this, [webSettings](int index) {
-        const int fontSize = index == 0 ? 0 : AvailableFontSizes[index-1];
+    connect(ui->minFontSizeComboBox, &QComboBox::currentIndexChanged, this, [webSettings](int index) {
+        const int fontSize = index == 0 ? 0 : AvailableFontSizes.at(index - 1);
         webSettings->setFontSize(QWebEngineSettings::MinimumFontSize, fontSize);
     });
 
@@ -123,19 +159,21 @@ SettingsDialog::~SettingsDialog()
 
 void SettingsDialog::chooseCustomCssFile()
 {
-    const QString file = QFileDialog::getOpenFileName(this, tr("Choose CSS File"),
+    const QString file = QFileDialog::getOpenFileName(this,
+                                                      tr("Choose CSS File"),
                                                       ui->customCssFileEdit->text(),
                                                       tr("CSS Files (*.css);;All Files (*.*)"));
-    if (file.isEmpty())
+    if (file.isEmpty()) {
         return;
+    }
 
     ui->customCssFileEdit->setText(QDir::toNativeSeparators(file));
 }
 
 void SettingsDialog::chooseDocsetStoragePath()
 {
-    QString path = QFileDialog::getExistingDirectory(this, tr("Open Directory"),
-                                                     ui->docsetStorageEdit->text());
+    // NOLINTNEXTLINE(misc-const-correctness): reassigned under #ifdef PORTABLE_BUILD.
+    QString path = QFileDialog::getExistingDirectory(this, tr("Open Directory"), ui->docsetStorageEdit->text());
     if (path.isEmpty()) {
         return;
     }
@@ -153,13 +191,16 @@ void SettingsDialog::chooseDocsetStoragePath()
 
 void SettingsDialog::loadSettings()
 {
-    const Core::Settings * const settings = Core::Application::instance()->settings();
+    const Core::Settings *const settings = Core::Application::instance()->settings();
 
     // General Tab
     ui->startMinimizedCheckBox->setChecked(settings->startMinimized);
     ui->checkForUpdateCheckBox->setChecked(settings->checkForUpdate);
 
     ui->systrayGroupBox->setChecked(settings->showSystrayIcon);
+    // Fall back to the first entry if the stored style is not a known value.
+    ui->trayIconStyleComboBox->setCurrentIndex(
+        qMax(0, ui->trayIconStyleComboBox->findData(QVariant::fromValue(settings->trayIconStyle))));
     ui->minimizeToSystrayCheckBox->setChecked(settings->minimizeToSystray);
     ui->hideToSystrayCheckBox->setChecked(settings->hideOnClose);
 
@@ -169,6 +210,7 @@ void SettingsDialog::loadSettings()
 
     // Tabs Tab
     ui->openNewTabAfterActive->setChecked(settings->openNewTabAfterActive);
+    ui->showTabCloseButton->setChecked(settings->showTabCloseButton);
 
     // Search Tab
     ui->fuzzySearchCheckBox->setChecked(settings->isFuzzySearchEnabled);
@@ -187,6 +229,8 @@ void SettingsDialog::loadSettings()
     ui->fontSizeComboBox->setCurrentText(QString::number(settings->defaultFontSize));
     ui->fixedFontSizeComboBox->setCurrentText(QString::number(settings->defaultFixedFontSize));
     ui->minFontSizeComboBox->setCurrentText(QString::number(settings->minimumFontSize));
+    // Combo box indices mirror WebView::availableZoomLevels().
+    ui->defaultZoomComboBox->setCurrentIndex(Browser::WebView::nearestZoomLevel(settings->defaultZoomPercentage));
 
     switch (settings->contentAppearance) {
     case Core::Settings::ContentAppearance::Automatic:
@@ -216,6 +260,9 @@ void SettingsDialog::loadSettings()
     }
 
     ui->useSmoothScrollingCheckBox->setChecked(settings->isSmoothScrollingEnabled);
+    // Fall back to the first entry if the stored backend is not a known value.
+    ui->renderingBackendComboBox->setCurrentIndex(
+        qMax(0, ui->renderingBackendComboBox->findData(QVariant::fromValue(settings->renderingBackend))));
 
     // Network Tab
     switch (settings->proxyType) {
@@ -246,13 +293,14 @@ void SettingsDialog::loadSettings()
 
 void SettingsDialog::saveSettings()
 {
-    Core::Settings * const settings = Core::Application::instance()->settings();
+    Core::Settings *const settings = Core::Application::instance()->settings();
 
     // General Tab
     settings->startMinimized = ui->startMinimizedCheckBox->isChecked();
     settings->checkForUpdate = ui->checkForUpdateCheckBox->isChecked();
 
     settings->showSystrayIcon = ui->systrayGroupBox->isChecked();
+    settings->trayIconStyle = ui->trayIconStyleComboBox->currentData().value<Core::Settings::TrayIconStyle>();
     settings->minimizeToSystray = ui->minimizeToSystrayCheckBox->isChecked();
     settings->hideOnClose = ui->hideToSystrayCheckBox->isChecked();
 
@@ -262,12 +310,13 @@ void SettingsDialog::saveSettings()
 
     // Tabs Tab
     settings->openNewTabAfterActive = ui->openNewTabAfterActive->isChecked();
+    settings->showTabCloseButton = ui->showTabCloseButton->isChecked();
 
     // Search Tab
     settings->isFuzzySearchEnabled = ui->fuzzySearchCheckBox->isChecked();
 
     // Content Tab
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0) && QT_VERSION < QT_VERSION_CHECK(6, 7, 0)
+#if QT_VERSION < QT_VERSION_CHECK(6, 7, 0)
     // Applying dark mode requires restart.
     ui->appearanceLabel->setText(tr("Appearance (requires restart):"));
 #endif
@@ -280,6 +329,7 @@ void SettingsDialog::saveSettings()
     settings->defaultFontSize = ui->fontSizeComboBox->currentData().toInt();
     settings->defaultFixedFontSize = ui->fixedFontSizeComboBox->currentData().toInt();
     settings->minimumFontSize = ui->minFontSizeComboBox->currentData().toInt();
+    settings->defaultZoomPercentage = ui->defaultZoomComboBox->currentData().toInt();
 
     if (ui->appearanceAutoRadioButton->isChecked()) {
         settings->contentAppearance = Core::Settings::ContentAppearance::Automatic;
@@ -301,6 +351,7 @@ void SettingsDialog::saveSettings()
     }
 
     settings->isSmoothScrollingEnabled = ui->useSmoothScrollingCheckBox->isChecked();
+    settings->renderingBackend = ui->renderingBackendComboBox->currentData().value<Core::Settings::RenderingBackend>();
 
     // Network Tab
     // Proxy settings
@@ -324,5 +375,12 @@ void SettingsDialog::saveSettings()
 
     settings->isIgnoreSslErrorsEnabled = ui->ignoreSslErrorsCheckBox->isChecked();
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Must precede save(), so that updated() is emitted with the effective scheme.
+    settings->applyColorScheme();
+#endif
+
     settings->save();
 }
+
+} // namespace Zeal::WidgetUi

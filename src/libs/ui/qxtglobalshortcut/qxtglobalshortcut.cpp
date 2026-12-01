@@ -34,6 +34,12 @@
 #include "qxtglobalshortcut_p.h"
 
 #include <QAbstractEventDispatcher>
+#include <QKeyCombination>
+#include <QLoggingCategory>
+
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.ui.qxtglobalshortcut")
+} // namespace
 
 #ifndef Q_OS_MACOS
 int QxtGlobalShortcutPrivate::ref = 0;
@@ -45,8 +51,9 @@ QxtGlobalShortcutPrivate::QxtGlobalShortcutPrivate(QxtGlobalShortcut *qq)
     : q_ptr(qq)
 {
 #ifndef Q_OS_MACOS
-    if (ref == 0)
+    if (ref == 0) {
         QAbstractEventDispatcher::instance()->installNativeEventFilter(this);
+    }
     ++ref;
 #endif // Q_OS_MACOS
 }
@@ -64,54 +71,90 @@ QxtGlobalShortcutPrivate::~QxtGlobalShortcutPrivate()
 #endif // Q_OS_MACOS
 }
 
-bool QxtGlobalShortcutPrivate::setShortcut(const QKeySequence &shortcut)
+bool QxtGlobalShortcutPrivate::nativeRegister()
 {
+    // NOLINTNEXTLINE(misc-const-correctness): QHash stores non-const QxtGlobalShortcut *.
     Q_Q(QxtGlobalShortcut);
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    const int combination = shortcut[0];
-#else
-    const int combination = shortcut[0].toCombined();
-#endif
-
-    key = shortcut.isEmpty() ? Qt::Key(0) : Qt::Key(combination & ~Qt::KeyboardModifierMask);
-    mods = shortcut.isEmpty() ? Qt::NoModifier : Qt::KeyboardModifiers(combination & Qt::KeyboardModifierMask);
-    const quint32 nativeKey = nativeKeycode(key);
-    const quint32 nativeMods = nativeModifiers(mods);
+    quint32 extraNativeMods = 0;
+    const quint32 nativeKey = nativeKeycode(key, extraNativeMods);
+    const quint32 nativeMods = nativeModifiers(mods) | extraNativeMods;
     const bool res = registerShortcut(nativeKey, nativeMods);
-    if (res)
-        shortcuts.insert({nativeKey, nativeMods}, q);
-    else
-        qWarning("QxtGlobalShortcut failed to register: %s", qPrintable(QKeySequence(key | mods).toString()));
+    if (!res) {
+        qCWarning(log,
+                  "Failed to register '%s' shortcut.",
+                  qPrintable(QKeySequence(QKeyCombination(mods, key)).toString()));
+        return false;
+    }
 
-    return res;
+    shortcuts.insert({nativeKey, nativeMods}, q);
+    return true;
+}
+
+bool QxtGlobalShortcutPrivate::nativeUnregister()
+{
+    const Q_Q(QxtGlobalShortcut);
+
+    quint32 extraNativeMods = 0;
+    const quint32 nativeKey = nativeKeycode(key, extraNativeMods);
+    const quint32 nativeMods = nativeModifiers(mods) | extraNativeMods;
+
+    if (shortcuts.value({nativeKey, nativeMods}) != q) {
+        qCWarning(log,
+                  "Tried to unregister unowned '%s' shortcut.",
+                  qPrintable(QKeySequence(QKeyCombination(mods, key)).toString()));
+        return false;
+    }
+
+    const bool res = unregisterShortcut(nativeKey, nativeMods);
+    if (!res) {
+        qCWarning(log,
+                  "Failed to unregister '%s' shortcut.",
+                  qPrintable(QKeySequence(QKeyCombination(mods, key)).toString()));
+        return false;
+    }
+
+    shortcuts.remove({nativeKey, nativeMods});
+    return true;
+}
+
+bool QxtGlobalShortcutPrivate::setShortcut(const QKeySequence &shortcut)
+{
+    key = UnsetKey;
+    mods = Qt::NoModifier;
+    if (!shortcut.isEmpty()) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access): guarded by isEmpty().
+        const QKeyCombination combination = shortcut[0];
+        key = combination.key();
+        mods = combination.keyboardModifiers();
+    }
+
+    if (enabled && !nativeRegister()) {
+        key = UnsetKey;
+        mods = Qt::NoModifier;
+        return false;
+    }
+
+    return true;
 }
 
 bool QxtGlobalShortcutPrivate::unsetShortcut()
 {
-    Q_Q(QxtGlobalShortcut);
+    if (enabled && !nativeUnregister()) {
+        return false;
+    }
 
-    bool res = false;
-    const quint32 nativeKey = nativeKeycode(key);
-    const quint32 nativeMods = nativeModifiers(mods);
-    if (shortcuts.value({nativeKey, nativeMods}) == q)
-        res = unregisterShortcut(nativeKey, nativeMods);
-
-    if (res)
-        shortcuts.remove({nativeKey, nativeMods});
-    else
-        qWarning("QxtGlobalShortcut failed to unregister: %s", qPrintable(QKeySequence(key | mods).toString()));
-
-    key = Qt::Key(0);
+    key = UnsetKey;
     mods = Qt::KeyboardModifiers(Qt::NoModifier);
-    return res;
+    return true;
 }
 
 bool QxtGlobalShortcutPrivate::activateShortcut(quint32 nativeKey, quint32 nativeMods)
 {
     QxtGlobalShortcut *shortcut = shortcuts.value({nativeKey, nativeMods});
-    if (!shortcut || !shortcut->isEnabled())
+    if (shortcut == nullptr || !shortcut->isEnabled()) {
         return false;
+    }
 
     emit shortcut->activated();
     return true;
@@ -170,8 +213,9 @@ QxtGlobalShortcut::QxtGlobalShortcut(const QKeySequence &shortcut, QObject *pare
 QxtGlobalShortcut::~QxtGlobalShortcut()
 {
     Q_D(QxtGlobalShortcut);
-    if (d->key != 0)
+    if (d->key != QxtGlobalShortcutPrivate::UnsetKey) {
         d->unsetShortcut();
+    }
     delete d;
 }
 
@@ -179,9 +223,7 @@ QxtGlobalShortcut::~QxtGlobalShortcut()
     \property QxtGlobalShortcut::shortcut
     \brief the shortcut key sequence
 
-    \bold {Note:} Notice that corresponding key press and release events are not
-    delivered for registered global shortcuts even if they are disabled.
-    Also, comma separated key sequences are not supported.
+    \bold {Note:} Comma separated key sequences are not supported.
     Only the first part is used:
 
     \code
@@ -192,16 +234,18 @@ QxtGlobalShortcut::~QxtGlobalShortcut()
 QKeySequence QxtGlobalShortcut::shortcut() const
 {
     Q_D(const QxtGlobalShortcut);
-    return QKeySequence(d->key | d->mods);
+    return {QKeyCombination(d->mods, d->key)};
 }
 
 bool QxtGlobalShortcut::setShortcut(const QKeySequence &shortcut)
 {
     Q_D(QxtGlobalShortcut);
-    if (d->key != 0 && !d->unsetShortcut())
+    if (d->key != QxtGlobalShortcutPrivate::UnsetKey && !d->unsetShortcut()) {
         return false;
-    if (shortcut.isEmpty())
+    }
+    if (shortcut.isEmpty()) {
         return true;
+    }
     return d->setShortcut(shortcut);
 }
 
@@ -221,16 +265,30 @@ bool QxtGlobalShortcut::isEnabled() const
     return d->enabled;
 }
 
+void QxtGlobalShortcut::setEnabled(bool enabled)
+{
+    Q_D(QxtGlobalShortcut);
+    if (d->enabled == enabled) {
+        return;
+    }
+
+    d->enabled = enabled;
+
+    if (d->key == QxtGlobalShortcutPrivate::UnsetKey) {
+        return;
+    }
+
+    if (enabled) {
+        d->nativeRegister();
+    } else {
+        d->nativeUnregister();
+    }
+}
+
 /*!
  * \brief QxtGlobalShortcut::isSupported checks if the current platform is supported.
  */
 bool QxtGlobalShortcut::isSupported()
 {
     return QxtGlobalShortcutPrivate::isSupported();
-}
-
-void QxtGlobalShortcut::setEnabled(bool enabled)
-{
-    Q_D(QxtGlobalShortcut);
-    d->enabled = enabled;
 }

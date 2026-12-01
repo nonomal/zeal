@@ -10,8 +10,7 @@
 #include <QStringList>
 #include <QUrl>
 
-namespace Zeal {
-namespace Registry {
+namespace Zeal::Registry {
 
 class DocsetMetadata
 {
@@ -27,7 +26,9 @@ public:
     QStringList versions() const;
     QString latestVersion() const;
     int revision() const;
+    qint64 size() const;
     QIcon icon() const;
+    bool hasTarix() const;
 
     QUrl feedUrl() const;
     QUrl url() const;
@@ -41,6 +42,8 @@ private:
     QStringList m_aliases;
     QStringList m_versions;
     int m_revision = 0;
+    qint64 m_size = 0;
+    bool m_hasTarix = false;
 
     QByteArray m_rawIcon;
     QByteArray m_rawIcon2x;
@@ -52,7 +55,6 @@ private:
     QList<QUrl> m_urls;
 };
 
-} // namespace Registry
-} // namespace Zeal
+} // namespace Zeal::Registry
 
 #endif // ZEAL_REGISTRY_DOCSETMETADATA_H

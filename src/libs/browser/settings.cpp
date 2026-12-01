@@ -8,18 +8,21 @@
 #include <core/settings.h>
 
 #include <QFileInfo>
+#include <QLoggingCategory>
 #include <QWebEngineProfile>
-#include <QWebEngineSettings>
 #include <QWebEngineScript>
 #include <QWebEngineScriptCollection>
+#include <QWebEngineSettings>
+
+namespace Zeal::Browser {
 
 namespace {
-constexpr char DarkModeCssUrl[] = "qrc:///browser/assets/css/darkmode.css";
-constexpr char HighlightOnNavigateCssUrl[] = "qrc:///browser/assets/css/highlight.css";
-}
+Q_LOGGING_CATEGORY(log, "zeal.browser.settings")
 
-using namespace Zeal;
-using namespace Zeal::Browser;
+using Qt::Literals::StringLiterals::operator""_L1;
+
+constexpr auto HighlightOnNavigateCssPath = ":/browser/styles/highlight.css"_L1;
+} // namespace
 
 QWebEngineProfile *Settings::m_webProfile = nullptr;
 
@@ -29,20 +32,10 @@ Settings::Settings(Core::Settings *appSettings, QObject *parent)
 {
     Q_ASSERT(!m_webProfile);
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    // Create a new off-the-record profile.
-    m_webProfile = new QWebEngineProfile(this);
-#else
-    // Default profile for Qt 6 is off-the-record.
     m_webProfile = QWebEngineProfile::defaultProfile();
-#endif
 
     // Setup URL interceptor.
-#if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
     m_webProfile->setUrlRequestInterceptor(new UrlRequestInterceptor(this));
-#else
-    m_webProfile->setRequestInterceptor(new UrlRequestInterceptor(this));
-#endif
 
     // Listen to settings changes.
     connect(m_appSettings, &Core::Settings::updated, this, &Settings::applySettings);
@@ -56,23 +49,15 @@ void Settings::applySettings()
 
     // Qt 6.7+ does not require restart to enable dark mode.
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-    m_webProfile->settings()->setAttribute(QWebEngineSettings::ForceDarkMode,
-                                           m_appSettings->isDarkModeEnabled());
+    m_webProfile->settings()->setAttribute(QWebEngineSettings::ForceDarkMode, m_appSettings->isDarkModeEnabled());
 #endif
 
     // Apply custom CSS.
     // TODO: Apply to all open pages.
     m_webProfile->scripts()->clear(); // Remove all scripts first.
 
-    // Qt 5.14+ uses native Chromium dark mode.
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-    if (m_appSettings->isDarkModeEnabled()) {
-        setCustomStyleSheet(QStringLiteral("_zeal_darkstylesheet"), DarkModeCssUrl);
-    }
-#endif
-
     if (m_appSettings->isHighlightOnNavigateEnabled) {
-        setCustomStyleSheet(QStringLiteral("_zeal_highlightstylesheet"), HighlightOnNavigateCssUrl);
+        setCustomStyleSheet(QStringLiteral("_zeal_highlightstylesheet"), HighlightOnNavigateCssPath);
     }
 
     if (QFileInfo::exists(m_appSettings->customCssFile)) {
@@ -86,23 +71,38 @@ QWebEngineProfile *Settings::defaultProfile()
     return m_webProfile;
 }
 
-void Settings::setCustomStyleSheet(const QString &name, const QString &cssUrl)
+void Settings::setCustomStyleSheet(const QString &name, const QString &path)
 {
-    QString cssInjectCode = QLatin1String("(function() {"
-                "let head = document.getElementsByTagName('head')[0];"
-                "if (!head) { console.error('Cannot set custom stylesheet.'); return; }"
-                "let link = document.createElement('link');"
-                "link.rel = 'stylesheet';"
-                "link.type = 'text/css';"
-                "link.href = '%1';"
-                "link.media = 'all';"
-                "head.appendChild(link);"
-                "})()");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(log, "Failed to read stylesheet file '%s'.", qPrintable(path));
+        return;
+    }
+
+    const QString b64 = QString::fromLatin1(file.readAll().toBase64());
+    file.close();
+
+    // clang-format off
+    const QString cssInjectCode = QLatin1String(
+        "(() => {"
+            "const head = document.getElementsByTagName('head')[0];"
+            "if (!head) { console.error('Cannot set custom stylesheet.'); return; }"
+            "const bytes = Uint8Array.from(atob('%1'), c => c.charCodeAt(0));"
+            "const stylesheet = document.createElement('style');"
+            "stylesheet.setAttribute('type', 'text/css');"
+            "stylesheet.textContent = new TextDecoder('utf-8').decode(bytes);"
+            "head.appendChild(stylesheet);"
+        "})()"
+    );
+    // clang-format on
 
     QWebEngineScript script;
     script.setName(name);
-    script.setSourceCode(cssInjectCode.arg(cssUrl));
+    script.setSourceCode(cssInjectCode.arg(b64));
     script.setInjectionPoint(QWebEngineScript::DocumentReady);
     script.setRunsOnSubFrames(true);
+    script.setWorldId(QWebEngineScript::ApplicationWorld);
     m_webProfile->scripts()->insert(script);
 }
+
+} // namespace Zeal::Browser

@@ -9,8 +9,9 @@
 
 #include <QAbstractItemModel>
 
-namespace Zeal {
-namespace Registry {
+#include <vector>
+
+namespace Zeal::Registry {
 
 class Docset;
 class DocsetRegistry;
@@ -18,7 +19,7 @@ class DocsetRegistry;
 class ListModel final : public QAbstractItemModel
 {
     Q_OBJECT
-    Q_DISABLE_COPY(ListModel)
+    Q_DISABLE_COPY_MOVE(ListModel)
 public:
     ~ListModel() override;
 
@@ -29,10 +30,6 @@ public:
     QModelIndex parent(const QModelIndex &child) const override;
     int columnCount(const QModelIndex &parent) const override;
     int rowCount(const QModelIndex &parent) const override;
-
-private slots:
-    void addDocset(const QString &name);
-    void removeDocset(const QString &name);
 
 private:
     friend class DocsetRegistry;
@@ -46,30 +43,55 @@ private:
 
     explicit ListModel(DocsetRegistry *docsetRegistry);
 
+    void addDocset(const QString &name);
+    void removeDocset(const QString &name);
+
     inline static QString pluralize(const QString &s);
     inline static IndexLevel indexLevel(const QModelIndex &index);
 
     DocsetRegistry *m_docsetRegistry = nullptr;
 
     struct DocsetItem;
-    struct GroupItem {
-        const IndexLevel level = IndexLevel::Group;
+
+    struct ItemBase
+    {
+        IndexLevel level;
+
+        explicit ItemBase(IndexLevel l)
+            : level(l)
+        {
+        }
+    };
+
+    struct GroupItem : ItemBase
+    {
+        GroupItem()
+            : ItemBase(IndexLevel::Group)
+        {
+        }
+
         DocsetItem *docsetItem = nullptr;
         QString symbolType;
     };
 
-    struct DocsetItem {
-        const IndexLevel level = IndexLevel::Docset;
+    struct DocsetItem : ItemBase
+    {
+        DocsetItem()
+            : ItemBase(IndexLevel::Docset)
+        {
+        }
+
         Docset *docset = nullptr;
         QList<GroupItem *> groups;
+        int row = 0;
     };
 
     inline DocsetItem *itemInRow(int row) const;
 
     Util::CaseInsensitiveMap<DocsetItem *> m_docsetItems;
+    std::vector<DocsetItem *> m_docsetRows;
 };
 
-} // namespace Registry
-} // namespace Zeal
+} // namespace Zeal::Registry
 
 #endif // ZEAL_REGISTRY_LISTMODEL_H

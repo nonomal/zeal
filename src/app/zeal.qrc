@@ -1,18 +1,47 @@
 <RCC>
     <qresource prefix="/">
-        <file alias="zeal.ico">resources/zeal.ico</file>
+        <file alias="zeal.svg">../../assets/freedesktop/sc-apps-zeal.svg</file>
+        <file alias="zeal-tray-light.svg">../../assets/freedesktop/sc-apps-zeal-tray-light.svg</file>
+        <file alias="zeal-tray-dark.svg">../../assets/freedesktop/sc-apps-zeal-tray-dark.svg</file>
+        <file alias="zeal-tray-symbolic.svg">../../assets/freedesktop/sc-apps-zeal-tray-symbolic.svg</file>
+        <file alias="zeal-tray-template.svg">resources/zeal-tray-template.svg</file>
     </qresource>
     <qresource prefix="/browser">
-        <file alias="assets/css/darkmode.css">resources/browser/assets/css/darkmode.css</file>
-        <file alias="assets/css/fa-brands.min.css">resources/browser/assets/css/fa-brands.min.css</file>
-        <file alias="assets/css/fa-solid.min.css">resources/browser/assets/css/fa-solid.min.css</file>
-        <file alias="assets/css/fontawesome.min.css">resources/browser/assets/css/fontawesome.min.css</file>
-        <file alias="assets/css/highlight.css">resources/browser/assets/css/highlight.css</file>
-        <file alias="assets/css/welcome.min.css">resources/browser/assets/css/welcome.min.css</file>
-        <file alias="assets/webfonts/fa-brands-400.woff2">resources/browser/assets/webfonts/fa-brands-400.woff2</file>
-        <file alias="assets/webfonts/fa-solid-900.woff2">resources/browser/assets/webfonts/fa-solid-900.woff2</file>
-        <file alias="404.html">resources/browser/404.html</file>
-        <file alias="welcome.html">resources/browser/welcome.html</file>
+        <file alias="new-tab.html">resources/browser/new-tab.html</file>
+        <file alias="not-found.html">resources/browser/not-found.html</file>
+        <file alias="styles/highlight.css">resources/browser/styles/highlight.css</file>
+        <file alias="styles/manual.css">resources/browser/styles/manual.css</file>
+        <file alias="styles/pages.css">resources/browser/styles/pages.css</file>
+        <file alias="styles/prose.css">resources/browser/styles/prose.css</file>
+        <file alias="styles/tokens.css">resources/browser/styles/tokens.css</file>
+        <file alias="fonts/GoogleSansCode.woff2">resources/browser/fonts/GoogleSansCode.woff2</file>
+        <file alias="fonts/GoogleSansCode-Italic.woff2">resources/browser/fonts/GoogleSansCode-Italic.woff2</file>
+        <file alias="fonts/Inter.woff2">resources/browser/fonts/Inter.woff2</file>
+        <file alias="fonts/Inter-Italic.woff2">resources/browser/fonts/Inter-Italic.woff2</file>
+        <file alias="fonts/SourceSerif4.woff2">resources/browser/fonts/SourceSerif4.woff2</file>
+        <file alias="fonts/SourceSerif4-Italic.woff2">resources/browser/fonts/SourceSerif4-Italic.woff2</file>
+    </qresource>
+    <qresource prefix="/icons/tabler">
+        <file alias="app-window.svg">../../assets/tabler/app-window.svg</file>
+        <file alias="arrow-left.svg">../../assets/tabler/arrow-left.svg</file>
+        <file alias="arrow-right.svg">../../assets/tabler/arrow-right.svg</file>
+        <file alias="copy.svg">../../assets/tabler/copy.svg</file>
+        <file alias="dots-vertical.svg">../../assets/tabler/dots-vertical.svg</file>
+        <file alias="external-link.svg">../../assets/tabler/external-link.svg</file>
+        <file alias="info-circle.svg">../../assets/tabler/info-circle.svg</file>
+        <file alias="library.svg">../../assets/tabler/library.svg</file>
+        <file alias="link.svg">../../assets/tabler/link.svg</file>
+        <file alias="loader-2.svg">../../assets/tabler/loader-2.svg</file>
+        <file alias="logout.svg">../../assets/tabler/logout.svg</file>
+        <file alias="minus.svg">../../assets/tabler/minus.svg</file>
+        <file alias="plus.svg">../../assets/tabler/plus.svg</file>
+        <file alias="rotate-clockwise.svg">../../assets/tabler/rotate-clockwise.svg</file>
+        <file alias="search.svg">../../assets/tabler/search.svg</file>
+        <file alias="settings.svg">../../assets/tabler/settings.svg</file>
+        <file alias="x.svg">../../assets/tabler/x.svg</file>
+        <file alias="zoom-in.svg">../../assets/tabler/zoom-in.svg</file>
+        <file alias="zoom-out.svg">../../assets/tabler/zoom-out.svg</file>
+        <file alias="zoom-reset.svg">../../assets/tabler/zoom-reset.svg</file>
     </qresource>
     <qresource prefix="/icons/type">
         <file alias="Abbreviation.png">resources/icons/type/Abbreviation.png</file>
@@ -269,11 +298,5 @@
         <file alias="Widget@2x.png">resources/icons/type/Widget@2x.png</file>
         <file alias="Word.png">resources/icons/type/Word.png</file>
         <file alias="Word@2x.png">resources/icons/type/Word@2x.png</file>
-    </qresource>
-    <qresource prefix="/icons/logo">
-        <file alias="64x64.png">resources/icons/logo/64x64.png</file>
-        <file alias="128x128.png">resources/icons/logo/128x128.png</file>
-        <file alias="icon.png">resources/icons/logo/icon.png</file>
-        <file alias="icon@2x.png">resources/icons/logo/icon@2x.png</file>
     </qresource>
 </RCC>

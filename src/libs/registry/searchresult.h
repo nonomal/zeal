@@ -5,35 +5,43 @@
 #ifndef ZEAL_REGISTRY_SEARCHRESULT_H
 #define ZEAL_REGISTRY_SEARCHRESULT_H
 
+#include <QIcon>
+#include <QList>
 #include <QString>
 #include <QUrl>
 
-namespace Zeal {
-namespace Registry {
+#include <compare>
 
-class Docset;
+namespace Zeal::Registry {
 
 struct SearchResult
 {
     QString name;
     QString type;
 
-    QString urlPath;
-    QString urlFragment;
+    QUrl url;
 
-    Docset *docset;
+    QString docsetName;
+    QIcon docsetIcon;
 
-    int score;
+    double score = 0;
+    QList<int> matchPositions;
 
-    inline bool operator<(const SearchResult &other) const
+    std::partial_ordering operator<=>(const SearchResult &other) const
     {
-        if (score == other.score)
-            return QString::compare(name, other.name, Qt::CaseInsensitive) < 0;
-        return score > other.score;
+        if (const auto cmp = other.score <=> score; cmp != 0) {
+            return cmp;
+        }
+
+        return QString::compare(name, other.name, Qt::CaseInsensitive) <=> 0;
+    }
+
+    bool operator==(const SearchResult &other) const
+    {
+        return score == other.score && QString::compare(name, other.name, Qt::CaseInsensitive) == 0;
     }
 };
 
-} // namespace Registry
-} // namespace Zeal
+} // namespace Zeal::Registry
 
 #endif // ZEAL_REGISTRY_SEARCHRESULT_H

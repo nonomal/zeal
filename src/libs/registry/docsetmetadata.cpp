@@ -8,13 +8,11 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
-#if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
 #include <QRandomGenerator>
-#endif
 #include <QVariant>
 #include <QXmlStreamReader>
 
-using namespace Zeal::Registry;
+namespace Zeal::Registry {
 
 DocsetMetadata::DocsetMetadata(const QJsonObject &jsonObject)
 {
@@ -24,19 +22,20 @@ DocsetMetadata::DocsetMetadata(const QJsonObject &jsonObject)
     m_rawIcon = QByteArray::fromBase64(jsonObject[QStringLiteral("icon")].toString().toLocal8Bit());
     m_icon.addPixmap(QPixmap::fromImage(QImage::fromData(m_rawIcon)));
 
-    m_rawIcon2x = QByteArray::fromBase64(jsonObject[QStringLiteral("icon2x")].toString()
-            .toLocal8Bit());
+    m_rawIcon2x = QByteArray::fromBase64(jsonObject[QStringLiteral("icon2x")].toString().toLocal8Bit());
     if (qApp->devicePixelRatio() > 1.0) {
         QPixmap pixmap = QPixmap::fromImage(QImage::fromData(m_rawIcon2x));
         pixmap.setDevicePixelRatio(2.0);
         m_icon.addPixmap(pixmap);
     }
 
-    for (const QJsonValueRef vv : jsonObject[QStringLiteral("aliases")].toArray()) {
+    const QJsonArray aliases = jsonObject[QStringLiteral("aliases")].toArray();
+    for (const auto &vv : aliases) {
         m_aliases << vv.toString();
     }
 
-    for (const QJsonValueRef vv : jsonObject[QStringLiteral("versions")].toArray()) {
+    const QJsonArray versions = jsonObject[QStringLiteral("versions")].toArray();
+    for (const auto &vv : versions) {
         m_versions << vv.toString();
     }
 
@@ -44,9 +43,14 @@ DocsetMetadata::DocsetMetadata(const QJsonObject &jsonObject)
     // for comparison to work properly.
     m_revision = jsonObject[QStringLiteral("revision")].toString().toInt();
 
+    m_size = jsonObject[QStringLiteral("size")].toInteger();
+
+    m_hasTarix = jsonObject[QStringLiteral("tarix")].toBool();
+
     m_feedUrl = QUrl(jsonObject[QStringLiteral("feed_url")].toString());
 
-    for (const QJsonValueRef vv : jsonObject[QStringLiteral("urls")].toArray()) {
+    const QJsonArray urls = jsonObject[QStringLiteral("urls")].toArray();
+    for (const auto &vv : urls) {
         m_urls.append(QUrl(vv.toString()));
     }
 
@@ -58,23 +62,27 @@ DocsetMetadata::DocsetMetadata(const QJsonObject &jsonObject)
 */
 void DocsetMetadata::save(const QString &path, const QString &version)
 {
-    QScopedPointer<QFile> file(new QFile(path + QLatin1String("/meta.json")));
-    if (!file->open(QIODevice::WriteOnly))
+    QFile file(path + QLatin1String("/meta.json"));
+    if (!file.open(QIODevice::WriteOnly)) {
         return;
+    }
 
     QJsonObject jsonObject;
 
     jsonObject[QStringLiteral("name")] = m_name;
     jsonObject[QStringLiteral("title")] = m_title;
 
-    if (!version.isEmpty())
+    if (!version.isEmpty()) {
         jsonObject[QStringLiteral("version")] = version;
+    }
 
-    if (version == latestVersion() && m_revision > 0)
+    if (version == latestVersion() && m_revision > 0) {
         jsonObject[QStringLiteral("revision")] = QString::number(m_revision);
+    }
 
-    if (!m_feedUrl.isEmpty())
+    if (!m_feedUrl.isEmpty()) {
         jsonObject[QStringLiteral("feed_url")] = m_feedUrl.toString();
+    }
 
     if (!m_urls.isEmpty()) {
         QJsonArray urls;
@@ -85,27 +93,32 @@ void DocsetMetadata::save(const QString &path, const QString &version)
         jsonObject[QStringLiteral("urls")] = urls;
     }
 
-    if (!m_extra.isEmpty())
+    if (!m_extra.isEmpty()) {
         jsonObject[QStringLiteral("extra")] = m_extra;
+    }
 
-    file->write(QJsonDocument(jsonObject).toJson());
-    file->close();
+    file.write(QJsonDocument(jsonObject).toJson());
+    file.close();
 
-    if (m_rawIcon.isEmpty())
+    if (m_rawIcon.isEmpty()) {
         return;
+    }
 
-    file->setFileName(path + QLatin1String("/icon.png"));
-    if (file->open(QIODevice::WriteOnly))
-        file->write(m_rawIcon);
-    file->close();
+    file.setFileName(path + QLatin1String("/icon.png"));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(m_rawIcon);
+    }
+    file.close();
 
-    if (m_rawIcon2x.isEmpty())
+    if (m_rawIcon2x.isEmpty()) {
         return;
+    }
 
-    file->setFileName(path + QLatin1String("/icon@2x.png"));
-    if (file->open(QIODevice::WriteOnly))
-        file->write(m_rawIcon2x);
-    file->close();
+    file.setFileName(path + QLatin1String("/icon@2x.png"));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(m_rawIcon2x);
+    }
+    file.close();
 }
 
 QString DocsetMetadata::name() const
@@ -143,6 +156,16 @@ int DocsetMetadata::revision() const
     return m_revision;
 }
 
+qint64 DocsetMetadata::size() const
+{
+    return m_size;
+}
+
+bool DocsetMetadata::hasTarix() const
+{
+    return m_hasTarix;
+}
+
 QUrl DocsetMetadata::feedUrl() const
 {
     return m_feedUrl;
@@ -150,11 +173,19 @@ QUrl DocsetMetadata::feedUrl() const
 
 QUrl DocsetMetadata::url() const
 {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
-    return m_urls.at(QRandomGenerator::global()->bounded(m_urls.size()));
-#else
-    return m_urls.at(qrand() % m_urls.size());
-#endif
+    QList<QUrl> validUrls;
+    validUrls.reserve(m_urls.size());
+    for (const QUrl &url : m_urls) {
+        if (url.isValid() && !url.isEmpty()) {
+            validUrls.append(url);
+        }
+    }
+
+    if (validUrls.isEmpty()) {
+        return {};
+    }
+
+    return validUrls.at(QRandomGenerator::global()->bounded(validUrls.size()));
 }
 
 QList<QUrl> DocsetMetadata::urls() const
@@ -182,20 +213,32 @@ DocsetMetadata DocsetMetadata::fromDashFeed(const QUrl &feedUrl, const QByteArra
 
     while (!xml.atEnd()) {
         const QXmlStreamReader::TokenType token = xml.readNext();
-        if (token != QXmlStreamReader::StartElement)
+        if (token != QXmlStreamReader::StartElement) {
             continue;
+        }
 
-        // Try to pull out the relevant data
-        if (xml.name() == QLatin1String("version")) {
-            if (xml.readNext() != QXmlStreamReader::Characters)
+        if (xml.name() == QLatin1String("name")) {
+            if (xml.readNext() != QXmlStreamReader::Characters) {
                 continue;
+            }
+
+            metadata.m_name = xml.text().toString();
+            metadata.m_title = metadata.m_name;
+            metadata.m_title.replace(QLatin1Char('_'), QLatin1Char(' '));
+        } else if (xml.name() == QLatin1String("version")) {
+            if (xml.readNext() != QXmlStreamReader::Characters) {
+                continue;
+            }
             metadata.m_versions << xml.text().toString();
         } else if (xml.name() == QLatin1String("url")) {
-            if (xml.readNext() != QXmlStreamReader::Characters)
+            if (xml.readNext() != QXmlStreamReader::Characters) {
                 continue;
+            }
             metadata.m_urls.append(QUrl(xml.text().toString()));
         }
     }
 
     return metadata;
 }
+
+} // namespace Zeal::Registry

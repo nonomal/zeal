@@ -7,13 +7,15 @@
 
 #include <QStyledItemDelegate>
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 class DocsetListItemDelegate : public QStyledItemDelegate
 {
     Q_OBJECT
 public:
+    // Unscoped: these values feed Qt's int-based model/view API — data()/setData()
+    // roles extending Qt::UserRole — where an enum class would force casts at every use.
+    // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
     enum ProgressRoles {
         ValueRole = Qt::UserRole + 10,
         FormatRole,
@@ -22,17 +24,12 @@ public:
 
     explicit DocsetListItemDelegate(QObject *parent = nullptr);
 
-    void paint(QPainter *painter,
-               const QStyleOptionViewItem &option,
-               const QModelIndex &index) const override;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
 private:
-    void paintProgressBar(QPainter *painter,
-                          const QStyleOptionViewItem &option,
-                          const QModelIndex &index) const;
+    void paintProgressBar(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_DOCSETLISTITEMDELEGATE_H

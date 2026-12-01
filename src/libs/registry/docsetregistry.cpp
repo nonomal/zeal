@@ -9,27 +9,46 @@
 #include "searchquery.h"
 #include "searchresult.h"
 
-#include <core/application.h>
 #include <core/httpserver.h>
 
 #include <QDir>
+#include <QLoggingCategory>
+#include <QScopeGuard>
+#include <QStack>
 #include <QThread>
-
 #include <QtConcurrent>
 
-#include <functional>
-#include <future>
+#include <algorithm>
 
-using namespace Zeal::Registry;
+namespace Zeal::Registry {
+
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.registry.docsetregistry")
 
 void MergeQueryResults(QList<SearchResult> &finalResult, const QList<SearchResult> &partial)
 {
     finalResult << partial;
 }
 
-DocsetRegistry::DocsetRegistry(QObject *parent)
+// Construct a Docset, logging and returning nullptr on any exception so the
+// caller can skip rather than propagate out of QtConcurrent or signal slots.
+Docset *constructDocset(const QString &path)
+{
+    try {
+        return new Docset(path);
+    } catch (const std::exception &e) {
+        qCWarning(log, "Failed to construct docset from '%s': %s.", qPrintable(path), e.what());
+    } catch (...) {
+        qCWarning(log, "Failed to construct docset from '%s'.", qPrintable(path));
+    }
+    return nullptr;
+}
+} // namespace
+
+DocsetRegistry::DocsetRegistry(Core::HttpServer *httpServer, QObject *parent)
     : QObject(parent)
     , m_model(new ListModel(this))
+    , m_httpServer(httpServer)
     , m_thread(new QThread(this))
 {
     // Register for use in signal connections.
@@ -44,6 +63,13 @@ DocsetRegistry::~DocsetRegistry()
 {
     m_thread->exit();
     m_thread->wait();
+
+    // Unmount before deleting so the still-running HTTP server cannot invoke a
+    // content provider that captured a docset being destroyed.
+    const auto names = m_docsets.keys();
+    for (const QString &name : names) {
+        m_httpServer->unmount(name);
+    }
     qDeleteAll(m_docsets);
 }
 
@@ -63,10 +89,19 @@ void DocsetRegistry::setStoragePath(const QString &path)
         return;
     }
 
-    m_storagePath = path;
+    QMetaObject::invokeMethod(this, [this, path]() {
+        m_isLoadingDocsets.store(true, std::memory_order_relaxed);
+        emit docsetLoadingStarted();
 
-    unloadAllDocsets();
-    addDocsetsFromFolder(path);
+        const QScopeGuard loadingFinished([this]() {
+            m_isLoadingDocsets.store(false, std::memory_order_relaxed);
+            emit docsetLoadingFinished();
+        });
+
+        unloadAllDocsets();
+        addDocsetsFromFolder(path);
+        m_storagePath = path;
+    });
 }
 
 bool DocsetRegistry::isFuzzySearchEnabled() const
@@ -89,7 +124,12 @@ void DocsetRegistry::setFuzzySearchEnabled(bool enabled)
 
 int DocsetRegistry::count() const
 {
-    return m_docsets.count();
+    return static_cast<int>(m_docsets.count());
+}
+
+bool DocsetRegistry::isLoading() const
+{
+    return m_isLoadingDocsets.load(std::memory_order_relaxed);
 }
 
 bool DocsetRegistry::contains(const QString &name) const
@@ -104,16 +144,19 @@ QStringList DocsetRegistry::names() const
 
 void DocsetRegistry::loadDocset(const QString &path)
 {
-    std::future<Docset *> f = std::async(std::launch::async, [path](){
-        return new Docset(path);
-    });
+    if (Docset *docset = constructDocset(path)) {
+        registerDocset(docset);
+    }
+}
 
-    f.wait();
-    Docset *docset = f.get();
+void DocsetRegistry::registerDocset(Docset *docset)
+{
     // TODO: Emit error
     if (!docset->isValid()) {
-        qWarning("Could not load docset from '%s'. Reinstall the docset.",
-                 qPrintable(docset->path()));
+        qCWarning(log,
+                  "Could not load docset '%s' from '%s'. Reinstall the docset.",
+                  qPrintable(docset->name()),
+                  qPrintable(docset->path()));
         delete docset;
         return;
     }
@@ -126,10 +169,19 @@ void DocsetRegistry::loadDocset(const QString &path)
     }
 
     // Setup HTTP mount.
-    QUrl url = Core::Application::instance()->httpServer()->mount(name, docset->documentPath());
+    QUrl url;
+    if (docset->isArchived()) {
+        url = m_httpServer->mount(name, [docset](const QString &path) {
+            return docset->readDocument(path);
+        });
+    } else {
+        url = m_httpServer->mount(name, docset->documentPath());
+    }
     if (url.isEmpty()) {
-        qWarning("Could not enable docset from '%s'. Reinstall the docset.",
-                 qPrintable(docset->path()));
+        qCWarning(log,
+                  "Could not enable docset '%s' from '%s'. Reinstall the docset.",
+                  qPrintable(docset->name()),
+                  qPrintable(docset->path()));
         delete docset;
         return;
     }
@@ -144,7 +196,7 @@ void DocsetRegistry::loadDocset(const QString &path)
 void DocsetRegistry::unloadDocset(const QString &name)
 {
     emit docsetAboutToBeUnloaded(name);
-    Core::Application::instance()->httpServer()->unmount(name);
+    m_httpServer->unmount(name);
     delete m_docsets.take(name);
     emit docsetUnloaded(name);
 }
@@ -164,8 +216,9 @@ Docset *DocsetRegistry::docset(const QString &name) const
 
 Docset *DocsetRegistry::docset(int index) const
 {
-    if (index < 0 || index >= m_docsets.size())
+    if (index < 0 || index >= m_docsets.size()) {
         return nullptr;
+    }
 
     auto it = m_docsets.cbegin();
     std::advance(it, index);
@@ -175,8 +228,9 @@ Docset *DocsetRegistry::docset(int index) const
 Docset *DocsetRegistry::docsetForUrl(const QUrl &url)
 {
     for (Docset *docset : std::as_const(m_docsets)) {
-        if (docset->baseUrl().isParentOf(url))
+        if (docset->baseUrl().isParentOf(url)) {
             return docset;
+        }
     }
 
     return nullptr;
@@ -189,61 +243,99 @@ QList<Docset *> DocsetRegistry::docsets() const
 
 void DocsetRegistry::search(const QString &query)
 {
-    m_cancellationToken.cancel();
+    m_cancelSearch.store(true, std::memory_order_relaxed);
 
     if (query.isEmpty()) {
         emit searchCompleted({});
         return;
     }
 
-    QMetaObject::invokeMethod(this, "_runQuery", Qt::QueuedConnection, Q_ARG(QString, query));
+    QMetaObject::invokeMethod(this, [this, query]() {
+        runQuery(query);
+    }, Qt::QueuedConnection);
 }
 
-void DocsetRegistry::_runQuery(const QString &query)
+// Recursively finds and adds all docsets in a given directory. Docset
+// constructors run in parallel (each owns its own SQLite connection); the
+// post-construction registration (HTTP mount, model insertion, signal
+// emission) runs serially on the registry thread.
+void DocsetRegistry::addDocsetsFromFolder(const QString &path)
 {
-    m_cancellationToken.reset();
+    const QStringList docsetPaths = collectDocsetPaths(path);
+
+    if (docsetPaths.isEmpty()) {
+        return;
+    }
+
+    const QList<Docset *> docsets = QtConcurrent::blockingMapped(docsetPaths, &constructDocset);
+
+    for (Docset *docset : docsets) {
+        if (docset != nullptr) {
+            registerDocset(docset);
+        }
+    }
+}
+
+QStringList DocsetRegistry::collectDocsetPaths(const QString &path)
+{
+    QStringList result;
+    QStack<QString> stack;
+    stack.push(path);
+    while (!stack.isEmpty()) {
+        const QDir dir(stack.pop());
+        const auto entries = dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllDirs);
+        for (const QFileInfo &entry : entries) {
+            if (entry.suffix() == QLatin1String("docset")) {
+                result << entry.filePath();
+            } else {
+                stack.push(entry.filePath());
+            }
+        }
+    }
+    return result;
+}
+
+void DocsetRegistry::runQuery(const QString &query)
+{
+    m_cancelSearch.store(false, std::memory_order_relaxed);
 
     QList<Docset *> enabledDocsets;
 
     const SearchQuery searchQuery = SearchQuery::fromString(query);
+    QString queryString = searchQuery.query();
+
     if (searchQuery.hasKeywords()) {
         for (Docset *docset : std::as_const(m_docsets)) {
-            if (searchQuery.hasKeywords(docset->keywords()))
+            if (searchQuery.hasKeywords(docset->keywords())) {
                 enabledDocsets << docset;
+            }
         }
-    } else {
-        enabledDocsets = docsets();
     }
 
-    QFuture<QList<SearchResult>> queryResultsFuture
-            = QtConcurrent::mappedReduced(enabledDocsets,
-                                          std::bind(&Docset::search,
-                                                    std::placeholders::_1,
-                                                    searchQuery.query(),
-                                                    std::ref(m_cancellationToken)),
-                                          &MergeQueryResults);
-    QList<SearchResult> results = queryResultsFuture.result();
+    // A colon is not always a keyword separator, it can be part of a symbol name, e.g. 'xsl:if'.
+    if (enabledDocsets.isEmpty()) {
+        enabledDocsets = docsets();
+        queryString = query.trimmed();
+    }
 
-    if (m_cancellationToken.isCanceled())
+    const QFuture<QList<SearchResult>> queryFuture = QtConcurrent::mappedReduced(enabledDocsets,
+                                                                                 [this, &queryString](Docset *docset) {
+        return docset->search(queryString, m_cancelSearch);
+    },
+                                                                                 &MergeQueryResults);
+    QList<SearchResult> results = queryFuture.result();
+
+    if (m_cancelSearch.load(std::memory_order_relaxed)) {
         return;
+    }
 
-    std::sort(results.begin(), results.end());
+    std::ranges::sort(results);
 
-    if (m_cancellationToken.isCanceled())
+    if (m_cancelSearch.load(std::memory_order_relaxed)) {
         return;
+    }
 
     emit searchCompleted(results);
 }
 
-// Recursively finds and adds all docsets in a given directory.
-void DocsetRegistry::addDocsetsFromFolder(const QString &path)
-{
-    const QDir dir(path);
-    const auto subDirectories = dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllDirs);
-    for (const QFileInfo &subdir : subDirectories) {
-        if (subdir.suffix() == QLatin1String("docset"))
-            loadDocset(subdir.filePath());
-        else
-            addDocsetsFromFolder(subdir.filePath());
-    }
-}
+} // namespace Zeal::Registry

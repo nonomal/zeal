@@ -9,8 +9,7 @@
 
 class QWebEngineHistory;
 
-namespace Zeal {
-namespace Browser {
+namespace Zeal::Browser {
 
 class SearchToolBar;
 class WebView;
@@ -18,9 +17,10 @@ class WebView;
 class WebControl final : public QWidget
 {
     Q_OBJECT
-    Q_DISABLE_COPY(WebControl)
+    Q_DISABLE_COPY_MOVE(WebControl)
 public:
     explicit WebControl(QWidget *parent = nullptr);
+    ~WebControl() override = default;
 
     void focus();
     void load(const QUrl &url);
@@ -36,15 +36,12 @@ public:
 
     int zoomLevel() const;
     void setZoomLevel(int level);
-    void setJavaScriptEnabled(bool enabled);
 
+    int zoomLevelPercentage() const;
+
+    void setJavaScriptEnabled(bool enabled);
     void setWebBridgeObject(const QString &name, QObject *object);
 
-signals:
-    void titleChanged(const QString &title);
-    void urlChanged(const QUrl &url);
-
-public slots:
     void activateSearchBar();
     void back();
     void forward();
@@ -53,17 +50,28 @@ public slots:
     void zoomOut();
     void resetZoom();
 
+signals:
+    void titleChanged(const QString &title);
+    void urlChanged(const QUrl &url);
+    void zoomLevelChanged();
+
 protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
     friend class WebView;
 
+    void updateWebBridge(const QUrl &url);
+    void installWebBridge();
+    void removeWebBridge();
+
     WebView *m_webView = nullptr;
     SearchToolBar *m_searchToolBar = nullptr;
+    QString m_webBridgeName;
+    QObject *m_webBridgeObject = nullptr;
+    int m_renderProcessReloadAttempts = 0;
 };
 
-} // namespace Browser
-} // namespace Zeal
+} // namespace Zeal::Browser
 
 #endif // ZEAL_BROWSER_WEBCONTROL_H

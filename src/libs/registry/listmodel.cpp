@@ -8,9 +8,11 @@
 #include "docsetregistry.h"
 #include "itemdatarole.h"
 
+#include <QLocale>
+
 #include <iterator>
 
-using namespace Zeal::Registry;
+namespace Zeal::Registry {
 
 ListModel::ListModel(DocsetRegistry *docsetRegistry)
     : QAbstractItemModel(docsetRegistry)
@@ -47,29 +49,29 @@ QVariant ListModel::headerData(int section, Qt::Orientation orientation, int rol
 QVariant ListModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid()) {
-        return QVariant();
+        return {};
     }
 
     switch (role) {
     case Qt::DecorationRole:
         if (index.column() != SectionIndex::Name) {
-            return QVariant();
+            return {};
         }
 
         switch (indexLevel(index)) {
         case IndexLevel::Docset:
             return itemInRow(index.row())->docset->icon();
         case IndexLevel::Group: {
-            auto docsetItem = static_cast<DocsetItem *>(index.internalPointer());
-            const QString symbolType = docsetItem->groups.at(index.row())->symbolType;
-            return docsetItem->docset->symbolTypeIcon(symbolType);
+            auto *docsetItem = static_cast<DocsetItem *>(index.internalPointer());
+            const QString &symbolType = docsetItem->groups.at(index.row())->symbolType;
+            return Docset::symbolTypeIcon(symbolType);
         }
         case IndexLevel::Symbol: {
-            auto groupItem = static_cast<GroupItem *>(index.internalPointer());
-            return groupItem->docsetItem->docset->symbolTypeIcon(groupItem->symbolType);
+            auto *groupItem = static_cast<GroupItem *>(index.internalPointer());
+            return Docset::symbolTypeIcon(groupItem->symbolType);
         }
         default:
-            return QVariant();
+            return {};
         }
     case Qt::DisplayRole:
         switch (indexLevel(index)) {
@@ -80,59 +82,66 @@ QVariant ListModel::data(const QModelIndex &index, int role) const
             case SectionIndex::SearchPrefix:
                 return itemInRow(index.row())->docset->keywords().join(QLatin1String(", "));
             default:
-                return QVariant();
+                return {};
             }
         case IndexLevel::Group: {
-            auto docsetItem = static_cast<DocsetItem *>(index.internalPointer());
-            const QString symbolType = docsetItem->groups.at(index.row())->symbolType;
+            auto *docsetItem = static_cast<DocsetItem *>(index.internalPointer());
+            const QString &symbolType = docsetItem->groups.at(index.row())->symbolType;
             return QStringLiteral("%1 (%2)").arg(pluralize(symbolType),
                                                  QString::number(docsetItem->docset->symbolCount(symbolType)));
         }
         case IndexLevel::Symbol: {
-            auto groupItem = static_cast<GroupItem *>(index.internalPointer());
-            auto it = groupItem->docsetItem->docset->symbols(groupItem->symbolType).cbegin();
-            std::advance(it, index.row());
-            return it.key();
+            auto *groupItem = static_cast<GroupItem *>(index.internalPointer());
+            return groupItem->docsetItem->docset->symbols(groupItem->symbolType).at(index.row()).first;
         }
         default:
-            return QVariant();
+            return {};
         }
-    case Qt::ToolTipRole:
-        if (index.column() != SectionIndex::Name) {
-            return QVariant();
+    case Qt::ToolTipRole: {
+        if (index.column() != SectionIndex::Name || indexLevel(index) != IndexLevel::Docset) {
+            return {};
         }
 
-        switch (indexLevel(index)) {
-        case IndexLevel::Docset: {
-            const auto docset = itemInRow(index.row())->docset;
-            return tr("Version: %1r%2").arg(docset->version()).arg(docset->revision());
+        auto *const docset = itemInRow(index.row())->docset;
+        QString tooltip = tr("Version: %1r%2").arg(docset->version()).arg(docset->revision());
+        if (const auto &update = docset->update()) {
+            if (update->size > 0) {
+                tooltip += QLatin1Char('\n')
+                         + tr("Update available: %1r%2 (%3)")
+                               .arg(update->version)
+                               .arg(update->revision)
+                               .arg(QLocale::system().formattedDataSize(update->size));
+            } else {
+                tooltip += QLatin1Char('\n') + tr("Update available: %1r%2").arg(update->version).arg(update->revision);
+            }
         }
-        default:
-            return QVariant();
-        }
+
+        return tooltip;
+    }
     case ItemDataRole::UrlRole:
         switch (indexLevel(index)) {
         case IndexLevel::Docset:
             return itemInRow(index.row())->docset->indexFileUrl();
         case IndexLevel::Symbol: {
-            auto groupItem = static_cast<GroupItem *>(index.internalPointer());
-            auto it = groupItem->docsetItem->docset->symbols(groupItem->symbolType).cbegin();
-            std::advance(it, index.row());
-            return it.value();
+            auto *groupItem = static_cast<GroupItem *>(index.internalPointer());
+            return groupItem->docsetItem->docset->symbols(groupItem->symbolType).at(index.row()).second;
         }
         default:
-            return QVariant();
+            return {};
         }
     case ItemDataRole::DocsetNameRole:
-        if (index.parent().isValid())
-            return QVariant();
+        if (index.parent().isValid()) {
+            return {};
+        }
         return itemInRow(index.row())->docset->name();
     case ItemDataRole::UpdateAvailableRole:
-        if (index.parent().isValid())
-            return QVariant();
-        return itemInRow(index.row())->docset->hasUpdate;
+        if (index.parent().isValid()) {
+            return {};
+        }
+
+        return itemInRow(index.row())->docset->hasUpdate();
     default:
-        return QVariant();
+        return {};
     }
 }
 
@@ -148,7 +157,7 @@ QModelIndex ListModel::index(int row, int column, const QModelIndex &parent) con
     case IndexLevel::Docset:
         return createIndex(row, column, static_cast<void *>(itemInRow(parent.row())));
     case IndexLevel::Group: {
-        auto docsetItem = static_cast<DocsetItem *>(parent.internalPointer());
+        auto *docsetItem = static_cast<DocsetItem *>(parent.internalPointer());
         return createIndex(row, column, docsetItem->groups.at(parent.row()));
     }
     default:
@@ -160,23 +169,12 @@ QModelIndex ListModel::parent(const QModelIndex &child) const
 {
     switch (indexLevel(child)) {
     case IndexLevel::Group: {
-        auto item = static_cast<DocsetItem *>(child.internalPointer());
-
-        auto it = std::find_if(m_docsetItems.cbegin(), m_docsetItems.cend(), [item](const auto &pair) {
-            return pair.second == item;
-        });
-
-        if (it == m_docsetItems.cend()) {
-            // TODO: Report error, this should never happen.
-            return {};
-        }
-
-        const int row = static_cast<int>(std::distance(m_docsetItems.begin(), it));
-        return createIndex(row, 0);
+        auto *item = static_cast<DocsetItem *>(child.internalPointer());
+        return createIndex(item->row, 0);
     }
     case IndexLevel::Symbol: {
-        auto item = static_cast<GroupItem *>(child.internalPointer());
-        return createIndex(item->docsetItem->groups.indexOf(item), 0, item->docsetItem);
+        auto *item = static_cast<GroupItem *>(child.internalPointer());
+        return createIndex(static_cast<int>(item->docsetItem->groups.indexOf(item)), 0, item->docsetItem);
     }
     default:
         return {};
@@ -202,9 +200,9 @@ int ListModel::rowCount(const QModelIndex &parent) const
     case IndexLevel::Root:
         return static_cast<int>(m_docsetItems.size());
     case IndexLevel::Docset:
-        return itemInRow(parent.row())->docset->symbolCounts().count();
+        return static_cast<int>(itemInRow(parent.row())->docset->symbolCounts().count());
     case IndexLevel::Group: {
-        auto docsetItem = static_cast<DocsetItem *>(parent.internalPointer());
+        auto *docsetItem = static_cast<DocsetItem *>(parent.internalPointer());
         return docsetItem->docset->symbolCount(docsetItem->groups.at(parent.row())->symbolType);
     }
     default:
@@ -214,21 +212,30 @@ int ListModel::rowCount(const QModelIndex &parent) const
 
 void ListModel::addDocset(const QString &name)
 {
+    if (m_docsetItems.contains(name)) {
+        return;
+    }
+
     const int row = static_cast<int>(std::distance(m_docsetItems.begin(), m_docsetItems.upper_bound(name)));
     beginInsertRows(QModelIndex(), row, row);
 
-    auto docsetItem = new DocsetItem();
+    auto *docsetItem = new DocsetItem();
     docsetItem->docset = m_docsetRegistry->docset(name);
 
     const auto keys = docsetItem->docset->symbolCounts().keys();
     for (const QString &symbolType : keys) {
-        auto groupItem = new GroupItem();
+        auto *groupItem = new GroupItem();
         groupItem->docsetItem = docsetItem;
         groupItem->symbolType = symbolType;
         docsetItem->groups.append(groupItem);
     }
 
     m_docsetItems.insert({name, docsetItem});
+    m_docsetRows.insert(m_docsetRows.begin() + row, docsetItem);
+    int rowIndex = 0;
+    for (auto *item : m_docsetRows) {
+        item->row = rowIndex++;
+    }
 
     endInsertRows();
 }
@@ -241,12 +248,19 @@ void ListModel::removeDocset(const QString &name)
         return;
     }
 
-    const int row = static_cast<int>(std::distance(m_docsetItems.begin(), it));
+    auto *item = it->second;
+    const int row = item->row;
     beginRemoveRows(QModelIndex(), row, row);
 
-    qDeleteAll(it->second->groups);
-    delete it->second;
     m_docsetItems.erase(it);
+    m_docsetRows.erase(m_docsetRows.begin() + row);
+    int rowIndex = 0;
+    for (auto *docsetRow : m_docsetRows) {
+        docsetRow->row = rowIndex++;
+    }
+
+    qDeleteAll(item->groups);
+    delete item;
 
     endRemoveRows();
 }
@@ -266,20 +280,17 @@ ListModel::IndexLevel ListModel::indexLevel(const QModelIndex &index)
         return IndexLevel::Root;
     }
 
-    if (!index.internalPointer()) {
+    if (index.internalPointer() == nullptr) {
         return IndexLevel::Docset;
     }
 
-    if (*static_cast<IndexLevel *>(index.internalPointer()) == IndexLevel::Docset) {
-        return IndexLevel::Group;
-    }
-
-    return IndexLevel::Symbol;
+    return static_cast<const ItemBase *>(index.internalPointer())->level == IndexLevel::Docset ? IndexLevel::Group
+                                                                                               : IndexLevel::Symbol;
 }
 
 ListModel::DocsetItem *ListModel::itemInRow(int row) const
 {
-    auto it = m_docsetItems.cbegin();
-    std::advance(it, row);
-    return it->second;
+    return m_docsetRows.at(row);
 }
+
+} // namespace Zeal::Registry

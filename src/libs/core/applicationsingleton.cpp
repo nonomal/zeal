@@ -6,26 +6,38 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLoggingCategory>
 #include <QScopedPointer>
 #include <QSharedMemory>
 
-using namespace Zeal::Core;
+#ifdef Q_OS_UNIX
+#include <errno.h>
+#include <signal.h>
+#endif
 
-static Q_LOGGING_CATEGORY(log, "zeal.core.applicationsingleton")
+namespace Zeal::Core {
+
+namespace {
+Q_LOGGING_CATEGORY(log, "zeal.core.applicationsingleton")
 
 struct SharedData
 {
     qint64 primaryPid;
 };
+} // namespace
 
 ApplicationSingleton::ApplicationSingleton(QObject *parent)
     : QObject(parent)
 {
     if (QCoreApplication::instance() == nullptr) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+        qCFatal(log, "QCoreApplication (or derived type) must be created before ApplicationSingleton.");
+#else
         qFatal("QCoreApplication (or derived type) must be created before ApplicationSingleton.");
+#endif
     }
 
     m_id = computeId();
@@ -33,41 +45,83 @@ ApplicationSingleton::ApplicationSingleton(QObject *parent)
 
     m_sharedMemory = new QSharedMemory(m_id, this);
 
-    m_isPrimary = m_sharedMemory->create(sizeof(SharedData));
-    if (m_isPrimary) {
+    if (m_sharedMemory->create(sizeof(SharedData))) {
         setupPrimary();
         return;
     }
 
 #ifdef Q_OS_UNIX
-    // Verify it's not a segment that survived an application crash.
-    m_sharedMemory->attach();
-    m_sharedMemory->detach();
+    // Check if the shared memory segment belongs to a running instance.
+    // NOTE: There is a small race window where the primary could exit between
+    // the kill() check and the subsequent sendMessage() call in the secondary
+    // path. This is unlikely in practice and not currently handled.
+    if (m_sharedMemory->attach(QSharedMemory::ReadOnly)) {
+        qint64 stalePid = 0;
+        if (m_sharedMemory->lock()) {
+            auto sd = static_cast<const SharedData *>(m_sharedMemory->constData());
+            stalePid = sd ? sd->primaryPid : 0;
+            m_sharedMemory->unlock();
+        } else {
+            qCWarning(log) << "Cannot lock shared memory for PID probe:" << m_sharedMemory->errorString();
+        }
 
-    m_isPrimary = m_sharedMemory->create(sizeof(SharedData));
-    if (m_isPrimary) {
-        setupPrimary();
-        return;
+        // kill() with EPERM means the process exists but we lack permission to signal it.
+        errno = 0;
+        const bool isAlive = (stalePid > 0 && (kill(static_cast<pid_t>(stalePid), 0) == 0 || errno == EPERM));
+
+        if (isAlive) {
+            setupSecondary();
+            return;
+        }
+
+        m_sharedMemory->detach();
+
+        qCInfo(log, "Detected stale shared memory from PID %lld, reclaiming.", stalePid);
+
+        // On some platforms (e.g., Termux) Qt's POSIX shared memory backend
+        // does not remove the backing file on detach. Remove it explicitly.
+        // The native key is a POSIX shm name (e.g., /qipc_sharedmemory_...).
+        // On Termux, the backing file is in QDir::tempPath() + nativeKey.
+        const QString nativeKey = m_sharedMemory->nativeKey();
+        if (!nativeKey.isEmpty()) {
+            // Check existence first to avoid a spurious warning on platforms
+            // where the backing file is in /dev/shm (not tempPath).
+            const QString shmFile = QDir::tempPath() + nativeKey;
+            if (QFile::exists(shmFile)) {
+                if (!QFile::remove(shmFile)) {
+                    qCWarning(log) << "Cannot remove stale shared memory file:" << shmFile;
+                }
+            }
+        }
+
+        if (m_sharedMemory->create(sizeof(SharedData))) {
+            setupPrimary();
+            return;
+        }
     }
 #endif
 
+    // If both create() and attach() failed, the shared memory segment is in
+    // a broken state (e.g., stale backing file after a crash). Clean up and
+    // try to become primary one last time.
     if (!m_sharedMemory->attach(QSharedMemory::ReadOnly)) {
-        qCWarning(log) << "Cannot attach to the shared memory segment:"
-                       << m_sharedMemory->errorString();
+        qCWarning(log) << "Cannot attach to the shared memory segment:" << m_sharedMemory->errorString();
+
+        if (m_sharedMemory->create(sizeof(SharedData))) {
+            setupPrimary();
+            return;
+        }
+
+        qCWarning(log) << "Cannot create shared memory segment:" << m_sharedMemory->errorString();
         return;
     }
 
     setupSecondary();
 }
 
-bool ApplicationSingleton::isPrimary() const
+ApplicationSingleton::State ApplicationSingleton::state() const
 {
-    return m_isPrimary;
-}
-
-bool ApplicationSingleton::isSecondary() const
-{
-    return !m_isPrimary;
+    return m_state;
 }
 
 qint64 ApplicationSingleton::primaryPid() const
@@ -78,31 +132,29 @@ qint64 ApplicationSingleton::primaryPid() const
 bool ApplicationSingleton::sendMessage(QByteArray &data, int timeout)
 {
     // No support for primary to secondary communication.
-    if (m_isPrimary) {
+    if (m_state != State::Secondary) {
         return false;
     }
 
-    QScopedPointer<QLocalSocket, QScopedPointerDeleteLater> socket(new QLocalSocket);
+    const QScopedPointer<QLocalSocket, QScopedPointerDeleteLater> socket(new QLocalSocket);
     socket->connectToServer(m_id);
     if (!socket->waitForConnected(timeout)) {
-        qCWarning(log) << "Cannot connect to the local service:"
-                       << socket->errorString();
+        qCWarning(log) << "Cannot connect to the local service:" << socket->errorString();
         return false;
     }
 
-    socket->write(data);
-    socket->flush(); // Required for Linux.
-    return socket->waitForBytesWritten(timeout);
+    return socket->write(data) == data.size() && socket->flush();
 }
 
 void ApplicationSingleton::setupPrimary()
 {
+    m_state = State::Primary;
     m_primaryPid = QCoreApplication::applicationPid();
 
     qCInfo(log, "Starting as a primary instance. (PID: %lld)", m_primaryPid);
 
     m_sharedMemory->lock();
-    auto sd = static_cast<SharedData *>(m_sharedMemory->data());
+    auto *sd = static_cast<SharedData *>(m_sharedMemory->data());
     sd->primaryPid = m_primaryPid;
     m_sharedMemory->unlock();
 
@@ -114,23 +166,24 @@ void ApplicationSingleton::setupPrimary()
     connect(m_localServer, &QLocalServer::newConnection, this, [this] {
         QLocalSocket *socket = m_localServer->nextPendingConnection();
         connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-            QByteArray data = socket->readAll();
+            const QByteArray data = socket->readAll();
             emit messageReceived(data);
             socket->deleteLater();
         });
     });
 
     if (!m_localServer->listen(m_id)) {
-        qCWarning(log) << "Cannot start the local service:"
-                       << m_localServer->errorString();
+        qCWarning(log) << "Cannot start the local service:" << m_localServer->errorString();
         return;
     }
 }
 
 void ApplicationSingleton::setupSecondary()
 {
+    m_state = State::Secondary;
+
     m_sharedMemory->lock();
-    auto sd = static_cast<SharedData *>(m_sharedMemory->data());
+    auto *sd = static_cast<SharedData *>(m_sharedMemory->data());
     m_primaryPid = sd->primaryPid;
     m_sharedMemory->unlock();
 
@@ -140,8 +193,8 @@ void ApplicationSingleton::setupSecondary()
 QString ApplicationSingleton::computeId()
 {
     // Make sure the result can be used as a name for the local socket.
-    static const QByteArray::Base64Options base64Options
-            = QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals;
+    static const QByteArray::Base64Options base64Options = QByteArray::Base64UrlEncoding
+                                                         | QByteArray::OmitTrailingEquals;
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(QCoreApplication::applicationName().toUtf8());
@@ -152,3 +205,5 @@ QString ApplicationSingleton::computeId()
 
     return QString::fromLatin1(hash.result().toBase64(base64Options));
 }
+
+} // namespace Zeal::Core

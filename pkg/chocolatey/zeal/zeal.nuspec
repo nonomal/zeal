@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Oleg Shparber, et al. <https://zealdocs.org> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Do not remove this test for UTF-8: if "Ω" doesn't appear as greek
+     uppercase omega letter enclosed in quotation marks, you should use an
+     editor that supports UTF-8, not this one. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>zeal</id>
+    <version>0.0.0</version>
+    <title>Zeal</title>
+    <authors>Oleg Shparber</authors>
+    <owners>trollixx</owners>
+    <licenseUrl>https://www.gnu.org/licenses/gpl-3.0.html</licenseUrl>
+    <projectUrl>https://zealdocs.org/</projectUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/zealdocs/zeal@v0.0.0/assets/freedesktop/128-apps-zeal.png</iconUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description><![CDATA[Zeal is an offline documentation browser that keeps the references you rely on right on your computer, ready the moment you need them — on a plane, off the grid, or just on flaky Wi-Fi. Instant search takes you straight to the right page before a browser tab would even finish loading.
+
+Build your personal library from over 900 docsets in the same format Dash uses, covering programming languages, frameworks, and tools. Open results in tabs and summon Zeal from anywhere with a global shortcut.
+
+## Features
+
+- Search all docsets at once, or limit the search with a docset prefix.
+- [Plugins](https://zealdocs.org/usage.html#plugins) for VS Code, IntelliJ IDEA, Sublime Text, Vim, Emacs, and Kate.
+]]></description>
+    <summary>Offline documentation browser</summary>
+    <releaseNotes>https://github.com/zealdocs/zeal/releases/tag/v0.0.0</releaseNotes>
+    <copyright>Copyright © Oleg Shparber</copyright>
+    <tags>zeal admin api dash dev developer docs docset documentation help tools</tags>
+    <projectSourceUrl>https://github.com/zealdocs/zeal</projectSourceUrl>
+    <packageSourceUrl>https://github.com/zealdocs/zeal/tree/main/pkg/chocolatey</packageSourceUrl>
+    <bugTrackerUrl>https://github.com/zealdocs/zeal/issues</bugTrackerUrl>
+    <dependencies>
+      <dependency id="zeal.install" version="[0.0.0]" />
+    </dependencies>
+  </metadata>
+</package>

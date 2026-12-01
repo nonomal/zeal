@@ -4,11 +4,13 @@
 #include "searchsidebar.h"
 
 #include "searchitemdelegate.h"
+#include "widgets/emptystatelabel.h"
 #include "widgets/layouthelper.h"
 #include "widgets/searchedit.h"
 #include "widgets/toolbarframe.h"
 
 #include <core/application.h>
+#include <core/session.h>
 #include <core/settings.h>
 #include <registry/docset.h>
 #include <registry/docsetregistry.h>
@@ -21,6 +23,7 @@
 #include <QEvent>
 #include <QKeyEvent>
 #include <QListView>
+#include <QMouseEvent>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -28,8 +31,7 @@
 #include <QTreeView>
 #include <QVBoxLayout>
 
-using namespace Zeal;
-using namespace Zeal::WidgetUi;
+namespace Zeal::WidgetUi {
 
 SearchSidebar::SearchSidebar(QWidget *parent)
     : SearchSidebar(nullptr, parent)
@@ -41,9 +43,17 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
 {
     // Setup search result view.
     m_treeView = new QTreeView();
+    m_treeView->installEventFilter(this);
+    m_treeView->viewport()->installEventFilter(this);
     m_treeView->setFrameShape(QFrame::NoFrame);
     m_treeView->setHeaderHidden(true);
+    m_treeView->setMouseTracking(true);
     m_treeView->setUniformRowHeights(true);
+
+    // A stylesheet (even an empty one) wraps the widget in QStyleSheetStyle,
+    // which properly re-polishes on dynamic color scheme changes.
+    m_treeView->setStyleSheet(QStringLiteral("QTreeView::item:hover:!selected { background: palette(midlight); }"));
+
 #ifdef Q_OS_MACOS
     m_treeView->setAttribute(Qt::WA_MacShowFocusRect, false);
 #endif
@@ -58,19 +68,19 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
         m_expandedIndexList.removeOne(index);
     });
 
-    auto delegate = new SearchItemDelegate(m_treeView);
+    auto *delegate = new SearchItemDelegate(m_treeView);
     delegate->setDecorationRoles({Registry::ItemDataRole::DocsetIconRole, Qt::DecorationRole});
+    delegate->setTextHighlightRole(Registry::ItemDataRole::MatchPositionsRole);
     m_treeView->setItemDelegate(delegate);
+    m_treeViewEmptyState = new EmptyStateLabel(m_treeView, tr("No installed docsets"));
 
     connect(m_treeView, &QTreeView::activated, this, &SearchSidebar::navigateToIndexAndActivate);
     connect(m_treeView, &QTreeView::clicked, this, &SearchSidebar::navigateToIndex);
 
     // Setup Alt+Up, Alt+Down, etc shortcuts.
-    const auto keyList = {Qt::Key_Up, Qt::Key_Down,
-                          Qt::Key_PageUp, Qt::Key_PageDown,
-                          Qt::Key_Home, Qt::Key_End};
+    const auto keyList = {Qt::Key_Up, Qt::Key_Down, Qt::Key_PageUp, Qt::Key_PageDown, Qt::Key_Home, Qt::Key_End};
     for (const auto key : keyList) {
-        auto shortcut = new QShortcut(key | Qt::AltModifier, this);
+        auto *shortcut = new QShortcut(key | Qt::AltModifier, this);
         connect(shortcut, &QShortcut::activated, this, [this, key]() {
             QKeyEvent event(QKeyEvent::KeyPress, key, Qt::NoModifier);
             QCoreApplication::sendEvent(m_treeView, &event);
@@ -83,6 +93,8 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
     m_pageTocView->setFrameShape(QFrame::NoFrame);
     m_pageTocView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_pageTocView->setItemDelegate(new SearchItemDelegate(m_pageTocView));
+    m_pageTocView->setMouseTracking(true);
+    m_pageTocView->setStyleSheet(QStringLiteral("QListView::item:hover:!selected { background: palette(midlight); }"));
     m_pageTocView->setUniformItemSizes(true);
     m_pageTocView->setVisible(false);
 #ifdef Q_OS_MACOS
@@ -95,7 +107,7 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
             m_pageTocView->hide();
         } else {
             m_pageTocView->show();
-            m_splitter->restoreState(Core::Application::instance()->settings()->tocSplitterState);
+            m_splitter->restoreState(Core::Application::instance()->session()->primaryWindow().tocSplitterState);
         }
     });
     m_pageTocView->setModel(m_pageTocModel);
@@ -108,13 +120,8 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
     m_searchEdit->installEventFilter(this);
     setupSearchBoxCompletions();
 
-    // Connect delegate first to make cloning work.
-    connect(m_searchEdit, &QLineEdit::textChanged, this, [delegate](const QString &text) {
-        delegate->setHighlight(Registry::SearchQuery::fromString(text).query());
-    });
-
     // Clone state if `other` is provided.
-    if (other) {
+    if (other != nullptr) {
         if (other->m_searchEdit->text().isEmpty()) {
             m_searchModel = new Registry::SearchModel(this);
             setTreeViewModel(Core::Application::instance()->docsetRegistry()->model(), true);
@@ -144,6 +151,7 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
         m_searchModel = new Registry::SearchModel(this);
         setTreeViewModel(Core::Application::instance()->docsetRegistry()->model(), true);
     }
+    connect(m_searchModel, &Registry::SearchModel::updated, this, &SearchSidebar::updateEmptyState);
 
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
         QItemSelectionModel *oldSelectionModel = m_treeView->selectionModel();
@@ -154,7 +162,7 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
             setTreeViewModel(m_searchModel, false);
         }
 
-        QItemSelectionModel *newSelectionModel = m_treeView->selectionModel();
+        const QItemSelectionModel *newSelectionModel = m_treeView->selectionModel();
         if (newSelectionModel != oldSelectionModel) {
             // TODO: Remove once QTBUG-49966 is addressed.
             if (oldSelectionModel) {
@@ -162,22 +170,29 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
             }
 
             // Connect to the new selection model.
-            connect(m_treeView->selectionModel(), &QItemSelectionModel::selectionChanged,
-                    this, &SearchSidebar::navigateToSelectionWithDelay);
+            connect(m_treeView->selectionModel(),
+                    &QItemSelectionModel::selectionChanged,
+                    this,
+                    &SearchSidebar::navigateToSelectionWithDelay);
         }
 
         m_treeView->reset();
 
         Core::Application::instance()->docsetRegistry()->search(text);
+        if (text.isEmpty()) {
+            updateEmptyState();
+        } else {
+            m_treeViewEmptyState->setEmpty(false);
+        }
     });
 
-    auto toolBarLayout = new QVBoxLayout();
+    auto *toolBarLayout = new QVBoxLayout();
     toolBarLayout->setContentsMargins(4, 0, 4, 0);
     toolBarLayout->setSpacing(4);
 
     toolBarLayout->addWidget(m_searchEdit);
 
-    auto toolBarFrame = new ToolBarFrame();
+    auto *toolBarFrame = new ToolBarFrame();
     toolBarFrame->setLayout(toolBarLayout);
 
     // Setup splitter.
@@ -186,11 +201,11 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
     m_splitter->addWidget(m_treeView);
     m_splitter->addWidget(m_pageTocView);
     connect(m_splitter, &QSplitter::splitterMoved, this, [this]() {
-        Core::Application::instance()->settings()->tocSplitterState = m_splitter->saveState();
+        Core::Application::instance()->session()->primaryWindow().tocSplitterState = m_splitter->saveState();
     });
 
     // Setup main layout.
-    auto layout = LayoutHelper::createBorderlessLayout<QVBoxLayout>();
+    auto *layout = LayoutHelper::createBorderlessLayout<QVBoxLayout>();
     layout->addWidget(toolBarFrame);
     layout->addWidget(m_splitter);
     setLayout(layout);
@@ -209,10 +224,9 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
     });
 
     // Setup Docset Registry.
-    auto registry = Core::Application::instance()->docsetRegistry();
+    auto *registry = Core::Application::instance()->docsetRegistry();
     using Registry::DocsetRegistry;
-    connect(registry, &DocsetRegistry::searchCompleted,
-            this, [this](const QList<Registry::SearchResult> &results) {
+    connect(registry, &DocsetRegistry::searchCompleted, this, [this](const QList<Registry::SearchResult> &results) {
         if (!isVisible()) {
             return;
         }
@@ -222,12 +236,18 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
         m_searchModel->setResults(results);
 
         const QModelIndex index = m_searchModel->index(0, 0, QModelIndex());
+        if (!index.isValid()) {
+            return;
+        }
+
         m_treeView->setCurrentIndex(index);
         m_delayedNavigationTimer->setProperty("index", index);
         m_delayedNavigationTimer->start();
     });
 
     connect(registry, &DocsetRegistry::docsetAboutToBeUnloaded, this, [this](const QString &name) {
+        m_delayedNavigationTimer->stop();
+
         if (isVisible()) {
             // Disable updates because removeSearchResultWithName can
             // call {begin,end}RemoveRows multiple times, and cause
@@ -240,11 +260,20 @@ SearchSidebar::SearchSidebar(const SearchSidebar *other, QWidget *parent)
         }
 
         setupSearchBoxCompletions();
+        updateEmptyState();
     });
 
     connect(registry, &DocsetRegistry::docsetLoaded, this, [this](const QString &) {
         setupSearchBoxCompletions();
+        updateEmptyState();
     });
+    connect(registry, &DocsetRegistry::docsetUnloaded, this, [this](const QString &) {
+        updateEmptyState();
+    });
+    connect(registry, &DocsetRegistry::docsetLoadingStarted, this, &SearchSidebar::updateEmptyState);
+    connect(registry, &DocsetRegistry::docsetLoadingFinished, this, &SearchSidebar::updateEmptyState);
+
+    updateEmptyState();
 }
 
 void SearchSidebar::setTreeViewModel(QAbstractItemModel *model, bool isRootDecorated)
@@ -259,16 +288,18 @@ void SearchSidebar::setTreeViewModel(QAbstractItemModel *model, bool isRootDecor
         m_treeView->setColumnHidden(i, true);
     }
 
-    QItemSelectionModel *newSelectionModel = m_treeView->selectionModel();
+    const QItemSelectionModel *newSelectionModel = m_treeView->selectionModel();
     if (newSelectionModel != oldSelectionModel) {
         // TODO: Remove once QTBUG-49966 is addressed.
-        if (oldSelectionModel) {
+        if (oldSelectionModel != nullptr) {
             oldSelectionModel->deleteLater();
         }
 
         // Connect to the new selection model.
-        connect(m_treeView->selectionModel(), &QItemSelectionModel::selectionChanged,
-                this, &SearchSidebar::navigateToSelectionWithDelay);
+        connect(m_treeView->selectionModel(),
+                &QItemSelectionModel::selectionChanged,
+                this,
+                &SearchSidebar::navigateToSelectionWithDelay);
     }
 }
 
@@ -302,11 +333,109 @@ void SearchSidebar::search(const Registry::SearchQuery &query)
     m_searchEdit->setText(query.toString());
 }
 
+bool SearchSidebar::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == m_treeView->viewport() && event->type() == QEvent::MouseButtonPress) {
+        auto *e = static_cast<QMouseEvent *>(event);
+        const bool isMiddleClick = (e->button() == Qt::MiddleButton);
+        const bool isCtrlClick = (e->button() == Qt::LeftButton && e->modifiers().testFlag(Qt::ControlModifier));
+
+        if (isMiddleClick || isCtrlClick) {
+            const QModelIndex index = m_treeView->indexAt(e->position().toPoint());
+            if (!index.isValid()) {
+                return Sidebar::View::eventFilter(object, event);
+            }
+
+            const QVariant url = index.data(Registry::ItemDataRole::UrlRole);
+            if (url.isNull()) {
+                return Sidebar::View::eventFilter(object, event);
+            }
+
+            const bool activate = e->modifiers().testFlag(Qt::ShiftModifier);
+            m_delayedNavigationTimer->stop();
+            emit openInNewTabRequested(url.toUrl(), activate);
+            return true;
+        }
+    }
+
+    if (object == m_treeView && event->type() == QEvent::KeyPress) {
+        auto *e = static_cast<QKeyEvent *>(event);
+        if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && e->modifiers().testFlag(Qt::ControlModifier)) {
+            if (e->isAutoRepeat()) {
+                return true;
+            }
+            const QModelIndex index = m_treeView->currentIndex();
+            const QVariant url = index.isValid() ? index.data(Registry::ItemDataRole::UrlRole) : QVariant();
+            if (!url.isNull()) {
+                const bool activate = e->modifiers().testFlag(Qt::ShiftModifier);
+                m_delayedNavigationTimer->stop();
+                emit openInNewTabRequested(url.toUrl(), activate);
+                return true;
+            }
+        }
+    }
+
+    if (object == m_searchEdit && event->type() == QEvent::KeyPress) {
+        auto *e = static_cast<QKeyEvent *>(event);
+        switch (e->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            if (e->isAutoRepeat()) {
+                break;
+            }
+            if (e->modifiers().testFlag(Qt::ControlModifier)) {
+                const QModelIndex index = m_treeView->currentIndex();
+                const QVariant url = index.isValid() ? index.data(Registry::ItemDataRole::UrlRole) : QVariant();
+                if (!url.isNull()) {
+                    const bool activate = e->modifiers().testFlag(Qt::ShiftModifier);
+                    m_delayedNavigationTimer->stop();
+                    emit openInNewTabRequested(url.toUrl(), activate);
+                }
+            } else {
+                emit activated();
+            }
+            break;
+        case Qt::Key_Home:
+        case Qt::Key_End:
+        case Qt::Key_Left:
+        case Qt::Key_Right:
+            if (!m_searchEdit->text().isEmpty()) {
+                break;
+            }
+            [[fallthrough]];
+        case Qt::Key_Down:
+        case Qt::Key_Up:
+        case Qt::Key_PageDown:
+        case Qt::Key_PageUp:
+            QCoreApplication::sendEvent(m_treeView, event);
+            break;
+        default:
+            break;
+        }
+    }
+
+    return Sidebar::View::eventFilter(object, event);
+}
+
+void SearchSidebar::showEvent(QShowEvent *event)
+{
+    Q_UNUSED(event)
+
+    if (m_pendingVerticalPosition > 0) {
+        m_treeView->verticalScrollBar()->setValue(m_pendingVerticalPosition);
+        m_pendingVerticalPosition = 0;
+    }
+
+    if (m_pendingSearchEditFocus) {
+        m_searchEdit->setFocus();
+        m_pendingSearchEditFocus = false;
+    }
+}
+
 void SearchSidebar::navigateToIndex(const QModelIndex &index)
 {
     // When triggered by click, cancel delayed navigation request caused by the selection change.
-    if (m_delayedNavigationTimer->isActive()
-            && m_delayedNavigationTimer->property("index").toModelIndex() == index) {
+    if (m_delayedNavigationTimer->isActive() && m_delayedNavigationTimer->property("index").toModelIndex() == index) {
         m_delayedNavigationTimer->stop();
     }
 
@@ -345,58 +474,36 @@ void SearchSidebar::setupSearchBoxCompletions()
     const auto docsets = Core::Application::instance()->docsetRegistry()->docsets();
     for (const Registry::Docset *docset : docsets) {
         const QStringList keywords = docset->keywords();
-        if (keywords.isEmpty())
+        if (keywords.isEmpty()) {
             continue;
+        }
 
         completions << keywords.constFirst() + QLatin1Char(':');
     }
 
-    if (completions.isEmpty())
+    if (completions.isEmpty()) {
         return;
+    }
 
     m_searchEdit->setCompletions(completions);
 }
 
-bool SearchSidebar::eventFilter(QObject *object, QEvent *event)
+void SearchSidebar::updateEmptyState()
 {
-    if (object == m_searchEdit && event->type() == QEvent::KeyPress) {
-        auto e = static_cast<QKeyEvent *>(event);
-        switch (e->key()) {
-        case Qt::Key_Return:
-            emit activated();
-            break;
-        case Qt::Key_Home:
-        case Qt::Key_End:
-        case Qt::Key_Left:
-        case Qt::Key_Right:
-            if (!m_searchEdit->text().isEmpty()) {
-                break;
-            }
-            [[fallthrough]];
-        case Qt::Key_Down:
-        case Qt::Key_Up:
-        case Qt::Key_PageDown:
-        case Qt::Key_PageUp:
-            QCoreApplication::sendEvent(m_treeView, event);
-            break;
-
-        }
+    if (m_treeViewEmptyState == nullptr || m_treeView->model() == nullptr) {
+        return;
     }
 
-    return Sidebar::View::eventFilter(object, event);
+    if (m_searchEdit->text().isEmpty()) {
+        m_treeViewEmptyState->setText(Core::Application::instance()->docsetRegistry()->isLoading()
+                                          ? tr("Loading docsets")
+                                          : tr("No installed docsets"));
+        m_treeViewEmptyState->setEmpty(Core::Application::instance()->docsetRegistry()->count() == 0);
+        return;
+    }
+
+    m_treeViewEmptyState->setText(tr("No matches"));
+    m_treeViewEmptyState->setEmpty(m_treeView->model()->rowCount() == 0);
 }
 
-void SearchSidebar::showEvent(QShowEvent *event)
-{
-    Q_UNUSED(event)
-
-    if (m_pendingVerticalPosition > 0) {
-        m_treeView->verticalScrollBar()->setValue(m_pendingVerticalPosition);
-        m_pendingVerticalPosition = 0;
-    }
-
-    if (m_pendingSearchEditFocus) {
-        m_searchEdit->setFocus();
-        m_pendingSearchEditFocus = false;
-    }
-}
+} // namespace Zeal::WidgetUi

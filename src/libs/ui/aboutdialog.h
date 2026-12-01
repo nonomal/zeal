@@ -6,25 +6,16 @@
 
 #include <QDialog>
 
-namespace Zeal {
-namespace WidgetUi {
-
-namespace Ui {
-class AboutDialog;
-} // namespace Ui
+namespace Zeal::WidgetUi {
 
 class AboutDialog : public QDialog
 {
     Q_OBJECT
+    Q_DISABLE_COPY_MOVE(AboutDialog)
 public:
     explicit AboutDialog(QWidget *parent = nullptr);
-    ~AboutDialog() override;
-
-private:
-    Ui::AboutDialog *ui;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_ABOUTDIALOG_H

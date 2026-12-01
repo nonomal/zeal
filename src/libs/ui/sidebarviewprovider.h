@@ -6,17 +6,17 @@
 
 #include <sidebar/viewprovider.h>
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 class MainWindow;
 
 class SidebarViewProvider : public Sidebar::ViewProvider
 {
     Q_OBJECT
-    Q_DISABLE_COPY(SidebarViewProvider)
+    Q_DISABLE_COPY_MOVE(SidebarViewProvider)
 public:
     explicit SidebarViewProvider(MainWindow *mainWindow);
+    ~SidebarViewProvider() override = default;
 
     Sidebar::View *view(const QString &id = QString()) const override;
 
@@ -24,7 +24,6 @@ private:
     MainWindow *m_mainWindow = nullptr;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_SIDEBARVIEWPROVIDER_H

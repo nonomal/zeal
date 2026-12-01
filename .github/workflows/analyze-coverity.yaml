@@ -1,8 +1,10 @@
 name: Coverity Scan
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,11 +14,11 @@ jobs:
   analyze-coverity:
     name: Analyze
     if: github.repository == 'zealdocs/zeal'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
@@ -28,15 +30,15 @@ jobs:
             extra-cmake-modules \
             git \
             libarchive-dev \
-            libgl1-mesa-dev \
+            libgl-dev \
             libqt6opengl6-dev \
+            libqt6svg6-dev \
             libsqlite3-dev \
             libvulkan-dev \
             libxcb-keysyms1-dev \
+            libxkbcommon-dev \
             ninja-build \
-            qt6-base-private-dev \
-            qt6-webengine-dev \
-            qt6-webengine-dev-tools
+            qt6-webengine-dev
 
     - name: Configure
       run: cmake -B build -G Ninja
@@ -56,8 +58,9 @@ jobs:
         token: ${{ secrets.COVERITY_SCAN_TOKEN }}
 
     - name: Upload Build Log
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: build-log
         path: cov-int/build-log.txt
         if-no-files-found: ignore
+        retention-days: 5

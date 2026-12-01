@@ -10,15 +10,15 @@ class QLineEdit;
 class QToolButton;
 class QWebEngineView;
 
-namespace Zeal {
-namespace Browser {
+namespace Zeal::Browser {
 
 class SearchToolBar final : public QWidget
 {
     Q_OBJECT
-    Q_DISABLE_COPY(SearchToolBar)
+    Q_DISABLE_COPY_MOVE(SearchToolBar)
 public:
     explicit SearchToolBar(QWebEngineView *webView, QWidget *parent = nullptr);
+    ~SearchToolBar() override = default;
 
     void setText(const QString &text);
     void activate();
@@ -36,18 +36,15 @@ private:
     void findPrevious();
 
     void hideHighlight();
-    void updateHighlight();
 
     QLineEdit *m_lineEdit = nullptr;
     QToolButton *m_findNextButton = nullptr;
     QToolButton *m_findPreviousButton = nullptr;
-    QToolButton *m_highlightAllButton = nullptr;
     QToolButton *m_matchCaseButton = nullptr;
 
     QWebEngineView *m_webView = nullptr;
 };
 
-} // namespace Browser
-} // namespace Zeal
+} // namespace Zeal::Browser
 
 #endif // ZEAL_BROWSER_SEARCHTOOLBAR_H

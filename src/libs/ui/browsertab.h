@@ -19,7 +19,7 @@ class WebControl;
 
 namespace Registry {
 class SearchQuery;
-} //namespace Registry
+} // namespace Registry
 
 namespace WidgetUi {
 
@@ -28,16 +28,15 @@ class SearchSidebar;
 class BrowserTab : public QWidget
 {
     Q_OBJECT
-    Q_DISABLE_COPY(BrowserTab)
+    Q_DISABLE_COPY_MOVE(BrowserTab)
 public:
     explicit BrowserTab(QWidget *parent = nullptr);
-    BrowserTab *clone(QWidget *parent = nullptr) const;
+    BrowserTab *clone(bool preserveHistory = true) const;
     ~BrowserTab() override;
 
     Browser::WebControl *webControl() const;
-    SearchSidebar *searchSidebar(); // TODO: const
+    SearchSidebar *searchSidebar() const;
 
-public slots:
     void navigateToStartPage();
     void search(const Registry::SearchQuery &query);
 
@@ -46,13 +45,19 @@ signals:
     void titleChanged(const QString &title);
 
 private:
-    QIcon docsetIcon(const QUrl &url) const;
+    // Shared constructor. Clones sidebarToClone when set, otherwise builds a fresh sidebar.
+    explicit BrowserTab(SearchSidebar *sidebarToClone, QWidget *parent = nullptr);
+
+    static QIcon docsetIcon(const QUrl &url);
 
     // Widgets.
     SearchSidebar *m_searchSidebar = nullptr;
     Browser::WebControl *m_webControl = nullptr;
     QToolButton *m_backButton = nullptr;
     QToolButton *m_forwardButton = nullptr;
+
+    // State.
+    QUrl m_baseUrl;
 };
 
 } // namespace WidgetUi

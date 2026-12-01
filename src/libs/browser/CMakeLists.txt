@@ -8,7 +8,7 @@ add_library(Browser STATIC
     webview.cpp
 )
 
-target_link_libraries(Browser)
+find_package(Qt6 COMPONENTS WebChannel WebEngineWidgets REQUIRED)
+target_link_libraries(Browser PRIVATE Widgets Qt6::WebChannel Qt6::WebEngineWidgets)
 
-find_package(Qt${QT_VERSION_MAJOR} COMPONENTS WebChannel WebEngineWidgets REQUIRED)
-target_link_libraries(Browser Qt${QT_VERSION_MAJOR}::WebChannel Qt${QT_VERSION_MAJOR}::WebEngineWidgets)
+zeal_attach_qt_pch(Browser <QWidget>)

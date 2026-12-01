@@ -7,8 +7,7 @@
 
 #include <QDialog>
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 namespace Ui {
 class SettingsDialog;
@@ -17,11 +16,11 @@ class SettingsDialog;
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
+    Q_DISABLE_COPY_MOVE(SettingsDialog)
 public:
     explicit SettingsDialog(QWidget *parent = nullptr);
     ~SettingsDialog() override;
 
-public slots:
     void chooseCustomCssFile();
     void chooseDocsetStoragePath();
 
@@ -29,13 +28,11 @@ private:
     void loadSettings();
     void saveSettings();
 
-private:
     Ui::SettingsDialog *ui = nullptr;
 
     friend class Ui::SettingsDialog;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_SETTINGSDIALOG_H

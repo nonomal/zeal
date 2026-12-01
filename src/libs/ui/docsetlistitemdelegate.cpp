@@ -9,7 +9,7 @@
 #include <QPainter>
 #include <QProgressBar>
 
-using namespace Zeal::WidgetUi;
+namespace Zeal::WidgetUi {
 
 namespace {
 constexpr int ProgressBarWidth = 150;
@@ -21,8 +21,8 @@ DocsetListItemDelegate::DocsetListItemDelegate(QObject *parent)
 }
 
 void DocsetListItemDelegate::paint(QPainter *painter,
-                                 const QStyleOptionViewItem &option,
-                                 const QModelIndex &index) const
+                                   const QStyleOptionViewItem &option,
+                                   const QModelIndex &index) const
 {
     if (index.model()->data(index, ShowProgressRole).toBool()) {
         paintProgressBar(painter, option, index);
@@ -49,33 +49,30 @@ void DocsetListItemDelegate::paint(QPainter *painter,
     const int margin = 4; // Random small number
 
     QRect textRect = option.rect.adjusted(-margin, 0, -margin, 0);
-#if QT_VERSION >= QT_VERSION_CHECK(5, 11, 0)
     textRect.setLeft(textRect.right() - fontMetrics.horizontalAdvance(text) - 2);
-#else
-    textRect.setLeft(textRect.right() - fontMetrics.width(text) - 2);
-#endif
     textRect = QStyle::visualRect(option.direction, option.rect, textRect);
     // Constant LeftToRight because we don't need to flip it any further.
-    // Vertically align the text in the middle to match QCommonStyle behaviour.
-    const auto alignedRect = QStyle::alignedRect(Qt::LeftToRight, option.displayAlignment,
-                                                 QSize(textRect.size().width(), fontMetrics.height()), textRect);
+    // Vertically align the text in the middle to match QCommonStyle behavior.
+    const auto alignedRect = QStyle::alignedRect(Qt::LeftToRight,
+                                                 option.displayAlignment,
+                                                 QSize(textRect.size().width(), fontMetrics.height()),
+                                                 textRect);
 
     painter->save();
 
-    QPalette palette = option.palette;
-
 #ifdef Q_OS_WINDOWS
-    // QWindowsVistaStyle overrides highlight colour.
+    QPalette palette = option.palette;
+    // QWindowsVistaStyle overrides highlight color.
     if (option.widget->style()->objectName() == QLatin1String("windowsvista")) {
-        palette.setColor(QPalette::All, QPalette::HighlightedText,
-                         palette.color(QPalette::Active, QPalette::Text));
+        palette.setColor(QPalette::All, QPalette::HighlightedText, palette.color(QPalette::Active, QPalette::Text));
     }
+#else
+    const QPalette &palette = option.palette;
 #endif
 
-    const QPalette::ColorGroup cg = (option.state & QStyle::State_Active)
-            ? QPalette::Normal : QPalette::Inactive;
+    const QPalette::ColorGroup cg = option.state.testFlag(QStyle::State_Active) ? QPalette::Normal : QPalette::Inactive;
 
-    if (option.state & QStyle::State_Selected) {
+    if (option.state.testFlag(QStyle::State_Selected)) {
         painter->setPen(palette.color(cg, QPalette::HighlightedText));
     } else {
         painter->setPen(palette.color(cg, QPalette::Text));
@@ -88,10 +85,10 @@ void DocsetListItemDelegate::paint(QPainter *painter,
 }
 
 void DocsetListItemDelegate::paintProgressBar(QPainter *painter,
-                                            const QStyleOptionViewItem &option,
-                                            const QModelIndex &index) const
+                                              const QStyleOptionViewItem &option,
+                                              const QModelIndex &index) const
 {
-    bool ok;
+    bool ok = false;
     const int value = index.model()->data(index, ValueRole).toInt(&ok);
 
     if (!ok) {
@@ -104,23 +101,25 @@ void DocsetListItemDelegate::paintProgressBar(QPainter *painter,
     styleOption.rect.setRight(styleOption.rect.right() - ProgressBarWidth);
 
     // Size progress bar
-    QScopedPointer<QProgressBar> renderer(new QProgressBar());
-    renderer->resize(ProgressBarWidth, styleOption.rect.height());
-    renderer->setRange(0, 100);
-    renderer->setValue(value);
+    QProgressBar renderer;
+    renderer.resize(ProgressBarWidth, styleOption.rect.height());
+    renderer.setRange(0, 100);
+    renderer.setValue(value);
 
     const QString format = index.model()->data(index, FormatRole).toString();
     if (!format.isEmpty()) {
-        renderer->setFormat(format);
+        renderer.setFormat(format);
     }
 
     painter->save();
 
     // Paint progress bar
     painter->translate(styleOption.rect.topRight());
-    renderer->render(painter);
+    renderer.render(painter);
 
     painter->restore();
 
     QStyledItemDelegate::paint(painter, styleOption, index);
 }
+
+} // namespace Zeal::WidgetUi

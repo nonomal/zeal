@@ -5,13 +5,16 @@
 
 #include <QPainter>
 
-using namespace Zeal::WidgetUi;
+namespace Zeal::WidgetUi {
 
 ToolBarFrame::ToolBarFrame(QWidget *parent)
     : QWidget(parent)
 {
     setMaximumHeight(40);
     setMinimumHeight(40);
+
+    // Force QStyleSheetStyle wrapping so dynamic color scheme changes apply.
+    setStyleSheet(QStringLiteral("ToolBarFrame {}"));
 }
 
 void ToolBarFrame::paintEvent(QPaintEvent *event)
@@ -23,3 +26,5 @@ void ToolBarFrame::paintEvent(QPaintEvent *event)
     painter.setPen(palette().mid().color());
     painter.drawLine(0, height() - 1, width() - 1, height() - 1);
 }
+
+} // namespace Zeal::WidgetUi

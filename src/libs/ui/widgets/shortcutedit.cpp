@@ -7,7 +7,7 @@
 #include <QEvent>
 #include <QKeyEvent>
 
-using namespace Zeal::WidgetUi;
+namespace Zeal::WidgetUi {
 
 ShortcutEdit::ShortcutEdit(QWidget *parent)
     : ShortcutEdit(QString(), parent)
@@ -18,11 +18,9 @@ ShortcutEdit::ShortcutEdit(const QString &text, QWidget *parent)
     : QLineEdit(text, parent)
 {
     connect(this, &QLineEdit::textChanged, [this](const QString &text) {
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        m_key = QKeySequence(text, QKeySequence::NativeText)[0];
-#else
-        m_key = QKeySequence(text, QKeySequence::NativeText)[0].toCombined();
-#endif
+        const QKeySequence ks(text, QKeySequence::NativeText);
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access): guarded by count().
+        m_key = ks.count() > 0 ? ks[0] : QKeyCombination();
     });
 }
 
@@ -30,21 +28,31 @@ bool ShortcutEdit::event(QEvent *event)
 {
     switch (event->type()) {
     case QEvent::KeyPress: {
-        auto keyEvent = static_cast<QKeyEvent *>(event);
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
         switch (keyEvent->key()) {
         case Qt::Key_Alt:
         case Qt::Key_Control:
         case Qt::Key_Meta:
         case Qt::Key_Shift:
             return true;
+        case Qt::Key_Escape:
+            setKeySequence(QKeySequence(m_originalKey));
+            clearFocus();
+            return true;
+        case Qt::Key_Tab:
+        case Qt::Key_Backtab:
+            return QLineEdit::event(event);
         default:
-            m_key = keyEvent->key();
-            m_key |= translateModifiers(keyEvent->modifiers(), keyEvent->text());
+            m_key = QKeyCombination(translateModifiers(keyEvent->modifiers(), keyEvent->text()),
+                                    static_cast<Qt::Key>(keyEvent->key()));
             setText(keySequence().toString(QKeySequence::NativeText));
         }
 
         return true;
     }
+    case QEvent::FocusIn:
+        m_originalKey = m_key;
+        return QLineEdit::event(event);
     case QEvent::ShortcutOverride:
     case QEvent::KeyRelease:
     case QEvent::Shortcut:
@@ -56,7 +64,7 @@ bool ShortcutEdit::event(QEvent *event)
 
 QKeySequence ShortcutEdit::keySequence() const
 {
-    return QKeySequence(m_key);
+    return {m_key};
 }
 
 void ShortcutEdit::setKeySequence(const QKeySequence &keySequence)
@@ -64,19 +72,22 @@ void ShortcutEdit::setKeySequence(const QKeySequence &keySequence)
     setText(keySequence.toString(QKeySequence::NativeText));
 }
 
-// Inspired by QKeySequenceEditPrivate::translateModifiers()
-int ShortcutEdit::translateModifiers(Qt::KeyboardModifiers state, const QString &text)
+Qt::KeyboardModifiers ShortcutEdit::translateModifiers(Qt::KeyboardModifiers state, const QString &text)
 {
-    int modifiers = 0;
-    // The shift modifier only counts when it is not used to type a symbol
-    // that is only reachable using the shift key
-    if ((state & Qt::ShiftModifier)
-            && (text.isEmpty() || !text.at(0).isPrint()
-                || text.at(0).isLetterOrNumber() || text.at(0).isSpace())) {
-        modifiers |= Qt::ShiftModifier;
+    Qt::KeyboardModifiers modifiers = state & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+
+    // Strip Shift when it was used to produce a printable symbol (e.g., Shift+/ = ?),
+    // so the shortcut displays as Ctrl+? rather than Ctrl+Shift+?.
+    // The actual Shift modifier is recovered during native hotkey registration.
+    if (state.testFlag(Qt::ShiftModifier)) {
+        const bool isShiftedSymbol = !text.isEmpty() && text.at(0).isPrint() && !text.at(0).isLetterOrNumber()
+                                  && !text.at(0).isSpace();
+        if (!isShiftedSymbol) {
+            modifiers |= Qt::ShiftModifier;
+        }
     }
-    modifiers |= state & Qt::ControlModifier;
-    modifiers |= state & Qt::MetaModifier;
-    modifiers |= state & Qt::AltModifier;
+
     return modifiers;
 }
+
+} // namespace Zeal::WidgetUi

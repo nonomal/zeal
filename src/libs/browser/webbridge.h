@@ -6,29 +6,27 @@
 
 #include <QObject>
 
-namespace Zeal {
-namespace Browser {
+namespace Zeal::Browser {
 
 class WebBridge final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(WebBridge)
+    Q_DISABLE_COPY_MOVE(WebBridge)
     Q_PROPERTY(QString AppVersion READ appVersion CONSTANT)
 public:
     explicit WebBridge(QObject *parent = nullptr);
+    ~WebBridge() override = default;
+
+    Q_INVOKABLE static void openShortUrl(const QString &key);
+    Q_INVOKABLE void triggerAction(const QString &action);
 
 signals:
     void actionTriggered(const QString &action);
 
-public slots:
-    Q_INVOKABLE void openShortUrl(const QString &key);
-    Q_INVOKABLE void triggerAction(const QString &action);
-
 private:
-    QString appVersion() const;
+    static QString appVersion();
 };
 
-} // namespace Browser
-} // namespace Zeal
+} // namespace Zeal::Browser
 
 #endif // ZEAL_BROWSER_WEBBRIDGE_H

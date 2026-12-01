@@ -6,25 +6,25 @@
 
 #include <QNetworkAccessManager>
 
-namespace Zeal {
-namespace Core {
+namespace Zeal::Core {
 
 class NetworkAccessManager final : public QNetworkAccessManager
 {
     Q_OBJECT
-    Q_DISABLE_COPY(NetworkAccessManager)
+    Q_DISABLE_COPY_MOVE(NetworkAccessManager)
 public:
-    NetworkAccessManager(QObject *parent = nullptr);
+    explicit NetworkAccessManager(QObject *parent = nullptr);
+    ~NetworkAccessManager() override = default;
 
     static bool isLocalFile(const QUrl &url);
     static bool isLocalUrl(const QUrl &url);
 
 protected:
-    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+    QNetworkReply *createRequest(Operation op,
+                                 const QNetworkRequest &request,
                                  QIODevice *outgoingData = nullptr) override;
 };
 
-} // namespace Core
-} // namespace Zeal
+} // namespace Zeal::Core
 
 #endif // ZEAL_CORE_NETWORKACCESSMANAGER_H

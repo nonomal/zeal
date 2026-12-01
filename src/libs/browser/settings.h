@@ -12,24 +12,23 @@ namespace Zeal {
 
 namespace Core {
 class Settings;
-}
+} // namespace Core
 
 namespace Browser {
 
 class Settings final : public QObject
 {
     Q_OBJECT
-    Q_DISABLE_COPY(Settings)
+    Q_DISABLE_COPY_MOVE(Settings)
 public:
     explicit Settings(Core::Settings *appSettings, QObject *parent = nullptr);
+    ~Settings() override = default;
 
     static QWebEngineProfile *defaultProfile();
 
-private slots:
-    void applySettings();
-
 private:
-    void setCustomStyleSheet(const QString &name, const QString &cssUrl);
+    void applySettings();
+    static void setCustomStyleSheet(const QString &name, const QString &path);
 
     Core::Settings *m_appSettings = nullptr;
     static QWebEngineProfile *m_webProfile;

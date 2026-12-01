@@ -8,7 +8,7 @@
 
 #include <QNetworkRequest>
 
-using namespace Zeal::Core;
+namespace Zeal::Core {
 
 NetworkAccessManager::NetworkAccessManager(QObject *parent)
     : QNetworkAccessManager(parent)
@@ -27,11 +27,7 @@ bool NetworkAccessManager::isLocalUrl(const QUrl &url)
     }
 
     const QUrl &baseUrl = Application::instance()->httpServer()->baseUrl();
-    if (baseUrl.isParentOf(url)) {
-        return true;
-    }
-
-    return false;
+    return baseUrl.isParentOf(url);
 }
 
 QNetworkReply *NetworkAccessManager::createRequest(QNetworkAccessManager::Operation op,
@@ -58,3 +54,5 @@ QNetworkReply *NetworkAccessManager::createRequest(QNetworkAccessManager::Operat
 
     return QNetworkAccessManager::createRequest(op, overrideRequest, outgoingData);
 }
+
+} // namespace Zeal::Core

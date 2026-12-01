@@ -6,8 +6,7 @@
 
 #include <QWidget>
 
-namespace Zeal {
-namespace WidgetUi {
+namespace Zeal::WidgetUi {
 
 class ToolBarFrame : public QWidget
 {
@@ -15,11 +14,10 @@ class ToolBarFrame : public QWidget
 public:
     explicit ToolBarFrame(QWidget *parent = nullptr);
 
-private:
+protected:
     void paintEvent(QPaintEvent *event) override;
 };
 
-} // namespace WidgetUi
-} // namespace Zeal
+} // namespace Zeal::WidgetUi
 
 #endif // ZEAL_WIDGETUI_TOOLBARFRAME_H
